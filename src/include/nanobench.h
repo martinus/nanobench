@@ -1838,6 +1838,27 @@ public:
     template <typename Op>
     ANKERL_NANOBENCH_NO_SANITIZE("integer")
     Bench& run(Op&& op) {
+        struct Guard {
+            explicit Guard(Bench& bench) noexcept
+                : mTarget(0 == bench.epochIterations() ? &bench : nullptr) {
+                if (mTarget != nullptr) {
+                    mTarget->epochIterations(1); // Run setup before each measured call
+                }
+            }
+            ~Guard() noexcept {
+                if (mTarget != nullptr) {
+                    mTarget->epochIterations(0);
+                }
+            }
+            Guard(Guard const&) = delete;
+            Guard& operator=(Guard const&) = delete;
+            Guard(Guard&&) = delete;
+            Guard& operator=(Guard&&) = delete;
+
+        private:
+            Bench* const mTarget;
+        } const restoreEpochIterations(mBench);
+
         return mBench.runImpl(mSetupOp, std::forward<Op>(op));
     }
 
