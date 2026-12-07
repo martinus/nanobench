@@ -27,7 +27,7 @@ TEST_CASE("unit_setup_time_is_excluded_from_measurement") {
         .run(op);
 
     REQUIRE(setupCalls >= 3);
-    REQUIRE(benchCalls > setupCalls); // TODO: Set up each measured call
+    REQUIRE(benchCalls == 3);
 
     // Setup sleeps 50ms per epoch, but measured time should be near zero
     double const elapsedS = bench.results().back().median(
@@ -85,7 +85,7 @@ TEST_CASE("unit_setup_named_run") {
     REQUIRE(bench.results().size() == 1);
     REQUIRE(bench.results().back().config().mBenchmarkName == "named");
     std::vector<char> const alternating{'S', 'R', 'S', 'R', 'S', 'R'};
-    REQUIRE(callSequence != alternating); // TODO: Set up each measured call
+    REQUIRE(callSequence == alternating);
 
     std::string const asString = "named too";
     bench.setup([&] {}).run(asString, [] {});
