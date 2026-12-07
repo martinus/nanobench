@@ -1195,9 +1195,9 @@ public:
 
     /**
      * Sets exactly the number of iterations for each epoch. Ignores all other epoch limits. This forces nanobench to use exactly
-     * the given number of iterations for each epoch, not more and not less. Default is 0 (disabled).
+     * the given number of iterations for each epoch, not more and not less. Default is 0: automatic for run(), 1 with setup().
      *
-     * @param numIters Exact number of iterations to use. Set to 0 to disable.
+     * @param numIters Exact number of iterations to use. Set to 0 to use the default for the run.
      */
     Bench& epochIterations(uint64_t numIters) noexcept;
     ANKERL_NANOBENCH(NODISCARD) uint64_t epochIterations() const noexcept;
@@ -1418,18 +1418,14 @@ public:
       @verbatim embed:rst
       .. important::
 
-         The setup runs **once per epoch, not once per iteration**. An epoch calls ``op()`` many times
-         (see :cpp:func:`epochIterations() <ankerl::nanobench::Bench::epochIterations()>`), and the setup
-         does not run again in between. So this helps when your operation can be repeated as-is and only
-         the *starting* state has to be established - and it does **not** help when every single call
-         mutates the data such that the next call would measure something different.
+         The setup runs **once per epoch**. Each measured epoch defaults to one call to ``op()``.
+         If several calls can share the prepared state, raise
+         :cpp:func:`epochIterations() <ankerl::nanobench::Bench::epochIterations()>` to amortize timing overhead.
 
-         For that second case, set :cpp:func:`epochIterations(1) <ankerl::nanobench::Bench::epochIterations()>`
-         so an epoch is a single call, which makes setup effectively per-iteration - at the cost of much
-         noisier results, since one call is then timed against the clock's resolution. The alternative,
-         and usually the better measurement, is to time the setup separately and subtract it.
+         Timing a single call can be noisy near the clock's resolution. For fast operations that
+         consume their input, time the setup separately and subtract it from the combined time.
 
-         Timers are deliberately not started and stopped around each iteration: for anything fast that
+         Timers are deliberately not started and stopped inside an epoch: for anything fast that
          costs more than the thing being measured, and the performance counters would have to be
          restarted too.
 
