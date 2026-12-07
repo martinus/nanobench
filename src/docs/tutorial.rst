@@ -347,23 +347,22 @@ runs a lambda that is *not* measured, so the state can be restored without pollu
 
 .. important::
 
-   **The setup runs once per epoch, not once per iteration.** An epoch calls your lambda many times in
-   a row, and the setup does not run again in between. The example above is therefore *not* fixed by
-   ``setup()`` alone: the first call in an epoch sorts random data, and every call after it re-sorts
-   already-sorted data.
+   **The setup runs once per epoch, and a measured epoch defaults to a single call.** So the example
+   above restores the unsorted data before every measured sort.
 
-   ``setup()`` is the right tool when the operation can be repeated as-is and only the starting state
+   Raise :cpp:func:`epochIterations() <ankerl::nanobench::Bench::epochIterations()>` to share one
+   setup between many calls when the operation can be repeated as-is and only the starting state
    has to be established once - allocating a buffer, opening a file, warming a cache, restoring a
    value that the operation reads but does not destroy.
 
 When every single call really does destroy the state, you have two honest options:
 
 #. **One iteration per epoch.** :cpp:func:`epochIterations(1) <ankerl::nanobench::Bench::epochIterations()>`
-   makes an epoch a single call, so the setup effectively runs per iteration:
+   makes an epoch a single call - the default with ``setup()`` - so the setup effectively runs per iteration:
 
    .. code-block:: c++
 
-      bench.epochIterations(1).epochs(1000)
+      bench.epochs(1000)
            .setup([&] { data = pristine; })
            .run("sort", [&] { std::sort(data.begin(), data.end()); });
 
