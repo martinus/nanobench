@@ -1476,7 +1476,7 @@ private:
     static void compareEpoch(detail::ErasedOp const& op, uint64_t numIters, Result& result);
 
     template <typename SetupOp, typename Op>
-    Bench& runImpl(SetupOp& setupOp, Op&& op);
+    Bench& runImpl(SetupOp& setupOp, Op&& op, bool hasSetup);
 
     template <typename SetupOp>
     friend class detail::SetupRunner;
@@ -1858,7 +1858,7 @@ public:
             Bench* const mTarget;
         } const restoreEpochIterations(mBench);
 
-        return mBench.runImpl(mSetupOp, std::forward<Op>(op));
+        return mBench.runImpl(mSetupOp, std::forward<Op>(op), true);
     }
 
     // Bench::run() takes a name, so setup().run() has to as well - otherwise adding a setup to an
@@ -1882,26 +1882,18 @@ private:
 ANKERL_NANOBENCH(IGNORE_PADDED_POP)
 } // namespace detail
 
-namespace detail {
-// The setup Bench::run() passes to runImpl(): nothing, as a type of its own, so that runImpl() can tell a
-// benchmark that has a setup from one that does not.
-struct NoSetup {
-    void operator()() const noexcept {}
-};
-} // namespace detail
-
 template <typename Op>
 ANKERL_NANOBENCH_NO_SANITIZE("integer")
 Bench& Bench::run(Op&& op) {
-    detail::NoSetup setupOp;
-    return runImpl(setupOp, std::forward<Op>(op));
+    auto setupOp = [] {};
+    return runImpl(setupOp, std::forward<Op>(op), false);
 }
 
 template <typename SetupOp, typename Op>
 ANKERL_NANOBENCH_NO_SANITIZE("integer")
-Bench& Bench::runImpl(SetupOp& setupOp, Op&& op) {
+Bench& Bench::runImpl(SetupOp& setupOp, Op&& op, bool hasSetup) {
     // It is important that this method is kept short so the compiler can do better optimizations/ inlining of op()
-    detail::IterationLogic iterationLogic(*this, !std::is_same<typename std::remove_const<SetupOp>::type, detail::NoSetup>::value);
+    detail::IterationLogic iterationLogic(*this, hasSetup);
     auto& pc = detail::performanceCounters();
 
     while (auto n = iterationLogic.numIters()) {
@@ -3677,34 +3669,30 @@ struct IterationLogic::Impl {
         if (!isWarningsEnabled()) {
             return {};
         }
-        auto const exactIters = mBench.epochIterations();
         auto const avgIters = d(mTotalNumIters) / d(mBench.epochs());
-        if (0 != exactIters) {
-            auto const resolution = d(clockResolution());
-            auto const epoch = mResult.median(Result::Measure::elapsed) * d(exactIters);
-            if (epoch < resolution * 100.0) {
-                // Scaled to what automatic sizing would aim for, and never below the threshold itself, or a
-                // lowered target could suggest fewer iterations than there are. An epoch that read as zero
-                // ticks counts as one, so the ratio stays finite.
-                auto const aim = (std::max)(d(mTargetRuntimePerEpoch), resolution * 100.0);
-                auto const suggestedIters = u64(d(exactIters) * aim / (std::max)(epoch, resolution));
-                return " (Too short for the clock with ~" + fmt::Number(1, 1, avgIters).to_s() + " iters. " +
-                       raiseAdvice("epochIterations", suggestedIters) + ")";
-            }
-        }
-        if (rErrorMedian >= 0.05) {
-            return " (Unstable with ~" + fmt::Number(1, 1, avgIters).to_s() + " iters. " +
-                   raiseAdvice(0 != exactIters ? "epochIterations" : "minEpochIterations", u64(avgIters * 10)) + ")";
-        }
-        return {};
-    }
+        char const* what = "Unstable";
+        auto suggestedIters = u64(avgIters * 10);
 
-    // More calls per epoch with a setup() means more calls per setup, which is only right when they can
-    // share it. For an op that consumes its input, the bare advice would bring back exactly the
-    // measurement setup() is there to prevent: one call on fresh input and the rest on what it left.
-    ANKERL_NANOBENCH(NODISCARD) std::string raiseAdvice(char const* setting, uint64_t to) const {
-        return std::string(mHasSetup ? "If calls can share one setup, increase `" : "Increase `") + setting + "` to e.g. " +
-               fmt::to_s(to);
+        auto const threshold = d(clockResolution()) * 100.0;
+        // only an exact count can be too short with the defaults; see above
+        auto const epoch = hasExactNumIters() ? mResult.median(Result::Measure::elapsed) * d(mBench.epochIterations()) : threshold;
+        if (epoch < threshold) {
+            // Scaled to what automatic sizing would aim for, and never below the threshold itself, or a lowered
+            // target could suggest fewer iterations than there are. An epoch that read as zero ticks counts as one
+            // tick, so the ratio stays finite.
+            what = "Too short for the clock";
+            auto const aim = (std::max)(d(mTargetRuntimePerEpoch), threshold);
+            suggestedIters = u64(d(mBench.epochIterations()) * aim / (std::max)(epoch, threshold / 100.0));
+        } else if (rErrorMedian < 0.05) {
+            return {};
+        }
+
+        // More calls per epoch with a setup() means more calls per setup, which is only right when they can share it.
+        // For an op that consumes its input, the bare advice would bring back exactly the measurement setup() is there
+        // to prevent: one call on fresh input and the rest on what it left.
+        return std::string(" (") + what + " with ~" + fmt::Number(1, 1, avgIters).to_s() + " iters. " +
+               (mHasSetup ? "If calls can share one setup, increase `" : "Increase `") +
+               (hasExactNumIters() ? "epochIterations" : "minEpochIterations") + "` to e.g. " + fmt::to_s(suggestedIters) + ")";
     }
 
     ANKERL_NANOBENCH(NODISCARD) bool isCloseEnoughForMeasurements(std::chrono::nanoseconds elapsed) const noexcept {
