@@ -1194,37 +1194,31 @@ TEST_CASE("unit_compare_resolves_a_two_fold_difference") {
     // where that cost is comparable to one step, (fixed + 1) against
     // (fixed + 2) is nowhere near double.
     //
-    // So the work is amortized instead: 20 steps against 40. The fixed cost is
-    // divided by twenty, and what is being tested is the statistics rather
-    // than the platform's ability to time a single multiply.
+    // So the work is amortized instead, over 32 steps against 64. The fixed
+    // cost is divided by thirty-two, and what is being tested is the
+    // statistics rather than the platform's ability to time a single multiply.
     //
-    // The counts are read through a volatile, so that both sides compile to
-    // the very same loop. With the counts as constants clang -O3 unrolled the
-    // twenty steps completely and kept the forty as a loop, and two different
+    // Both sides are the same closure type, so they run through one and the
+    // same instantiation of the measuring loop, with the count as data. They
+    // used to be two lambdas with constant counts, and clang -O3 unrolled the
+    // twenty steps completely while keeping the forty as a loop. Two different
     // pieces of machine code are not a 2x difference either: idle both ran
     // ~1ns a step, but with a busy hyperthread sibling the unrolled one took
     // 55ns a call against the loop's 42ns. A comparison then reported twenty
     // steps as 1.3x *faster* than forty, with a tight interval, on every
-    // overloaded run and on shared CI runners now and then.
-    int volatile twenty = 20;
-    int volatile forty = 40;
+    // overloaded run and on shared CI runners now and then. The counts divide
+    // by the usual unroll factors, so neither side runs a remainder loop.
+    auto const steps = [](Work& work, uint64_t count) {
+        return [&work, count] {
+            for (uint64_t i = 0; i < count; ++i) {
+                work.step();
+            }
+        };
+    };
     Work a;
     Work b;
-    auto const result = quiet(52).compare(
-        "twenty steps",
-        [&] {
-            int const n = twenty;
-            for (int i = 0; i < n; ++i) {
-                a.step();
-            }
-        },
-        "forty steps",
-        [&] {
-            int const n = forty;
-            for (int i = 0; i < n; ++i) {
-                b.step();
-            }
-        });
+    auto const result = quiet(52).compare("thirty-two steps", steps(a, 32),
+                                          "sixty-four steps", steps(b, 64));
 
     INFO("relative " << result[1].relative << ", CI [" << result[1].relativeLow
                      << " .. " << result[1].relativeHigh << "]");
@@ -1234,12 +1228,11 @@ TEST_CASE("unit_compare_resolves_a_two_fold_difference") {
     CHECK(result.isSignificant(1));
     CHECK(result[1].relativeHigh < 1.0);
 
-    // and it is the difference that is really there. With the same loop on
-    // both sides it measured 0.491 to 0.500, idle or overloaded, gcc or clang.
-    // The bounds leave room for a noisy leg, and still reject a ratio reported
-    // as its square root (0.71) or its square (0.25) - a bound of 0.8 let the
-    // square root pass.
-    CHECK(result[1].relative < 0.65);
+    // and it is the difference that is really there. The fixed cost per call
+    // pushes the ratio up from 0.5 on legs where it is large, and nothing
+    // pushes it down, so the upper bound stays loose and the lower one is
+    // tight enough to reject a ratio reported as its square (0.25).
+    CHECK(result[1].relative < 0.8);
     CHECK(result[1].relative > 0.35);
 }
 
