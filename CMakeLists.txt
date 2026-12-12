@@ -74,9 +74,6 @@ if (NANOBENCH_STANDALONE_PROJECT)
 
         endif()
         if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
-            # need to use gold linker, otherwise travis gets '/usr/bin/ld: --push-state: unknown option' error
-            target_link_libraries(nb PRIVATE -fuse-ld=gold)
-
             target_compile_options(nb PRIVATE -fsanitize=undefined,float-divide-by-zero,float-cast-overflow)
             target_link_libraries(nb PRIVATE -fsanitize=undefined,float-divide-by-zero,float-cast-overflow)
 
