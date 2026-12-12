@@ -224,9 +224,11 @@ TEST_CASE("unit_rng_shuffle_is_a_permutation") {
         auto const original = data;
         rng.shuffle(data);
 
-        auto sorted = data;
-        std::sort(sorted.begin(), sorted.end());
-        REQUIRE(sorted == original);
+        // sorted in place rather than in a copy: gcc 15+ at -m32 reports
+        // copying the shuffled empty vector as a zero-sized operator new
+        // (-Walloc-zero), although libstdc++ never makes that call
+        std::sort(data.begin(), data.end());
+        REQUIRE(data == original);
     }
 }
 
