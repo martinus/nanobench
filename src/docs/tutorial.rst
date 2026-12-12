@@ -113,8 +113,9 @@ Column           Platform   Meaning
 ``err%``         all        `Median absolute percentage error <https://en.wikipedia.org/wiki/Mean_absolute_percentage_error>`_
                             of the per-epoch timings: how much the individual epochs disagreed with each
                             other. It is a stability measure of *this* run, not a confidence interval, and
-                            not a comparison against any other benchmark. Above 5% the row is flagged as
-                            unstable with a ``:wavy_dash:`` marker.
+                            not a comparison against any other benchmark. From 5% on the row is flagged as
+                            unstable with a ``:wavy_dash:`` marker. The marker also flags epochs too short
+                            for the clock to time, whatever ``err%`` says.
 ``ins/op``       Linux only Retired CPU instructions per operation.
 ``cyc/op``       Linux only CPU cycles per operation.
 ``IPC``          Linux only Instructions per cycle, i.e. ``ins/op`` divided by ``cyc/op``. Higher is better;
@@ -371,7 +372,8 @@ When every single call really does destroy the state, you have two honest option
    noise, so it only stops mattering when one call takes appreciably longer - roughly microseconds
    and up. ``err%`` cannot show it: on a clock that ticks in coarse steps every epoch reads the
    same, and ``err%`` comes out as 0.0%. So nanobench marks a row whose epochs are too short for the
-   clock, and suggests an ``epochIterations`` that would not be. Use many epochs.
+   clock. Its suggested ``epochIterations`` shares one setup between calls, so it is no help here:
+   when calls cannot share the setup, take option 2. Use many epochs.
 
 #. **Measure the setup separately and subtract it.** Benchmark just the restoration, then benchmark
    restoration plus operation, and take the difference. More work, but it keeps the tight measurement
