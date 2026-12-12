@@ -29,6 +29,21 @@ struct Work {
         state = state * UINT64_C(6364136223846793005) + 1U;
         ankerl::nanobench::doNotOptimizeAway(state);
     }
+
+    // The same steps, with the chain kept in a register. step() goes through
+    // memory every time - store, then load it back - and on Intel Xeon runners
+    // that round trip has two speeds three times apart, picked anew from one
+    // epoch to the next. Where a test needs the time to be proportional to the
+    // count, this is the one to use.
+    ANKERL_NANOBENCH_NO_SANITIZE("integer")
+    void steps(uint64_t count) {
+        auto s = state;
+        for (uint64_t i = 0; i < count; ++i) {
+            s = s * UINT64_C(6364136223846793005) + 1U;
+            ankerl::nanobench::doNotOptimizeAway(s);
+        }
+        state = s;
+    }
 };
 
 // The same work, with one call somewhere in the middle taking a millisecond -
@@ -1208,11 +1223,19 @@ TEST_CASE("unit_compare_resolves_a_two_fold_difference") {
     // steps as 1.3x *faster* than forty, with a tight interval, on every
     // overloaded run and on shared CI runners now and then. The counts divide
     // by the usual unroll factors, so neither side runs a remainder loop.
+    //
+    // And the chain stays in a register, through Work::steps(). With step() the
+    // state went to memory and back every time, and on Intel Xeon runners that
+    // round trip ran either 0.77ns or 2.3ns a step, the speed picked per epoch.
+    // Thirty-two steps came out at 24.6ns or 73.7ns a call, while sixty-four
+    // sat at 50ns - so a round could put the shorter loop at 1.5x the longer
+    // one, and a run of such rounds reported 1.18x with an interval straddling
+    // 1.0. Over 9000 comparisons on fifteen runners the memory chain failed
+    // this test's assertions 10 times, all on Intel; 4500 with the register
+    // chain never did.
     auto const steps = [](Work& work, uint64_t count) {
         return [&work, count] {
-            for (uint64_t i = 0; i < count; ++i) {
-                work.step();
-            }
+            work.steps(count);
         };
     };
     Work a;
