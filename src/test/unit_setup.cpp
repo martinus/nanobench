@@ -2,6 +2,10 @@
 #include <thirdparty/doctest/doctest.h>
 
 #include <chrono>
+#include <cstdlib>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -26,7 +30,7 @@ TEST_CASE("unit_setup_time_is_excluded_from_measurement") {
         })
         .run(op);
 
-    REQUIRE(setupCalls >= 3);
+    REQUIRE(setupCalls == 3);
     REQUIRE(benchCalls == 3);
 
     // Setup sleeps 50ms per epoch, but measured time should be near zero
@@ -90,4 +94,150 @@ TEST_CASE("unit_setup_named_run") {
     std::string const asString = "named too";
     bench.setup([&] {}).run(asString, [] {});
     REQUIRE(bench.results().back().config().mBenchmarkName == asString);
+}
+
+// setup() switches to one call per epoch by setting epochIterations(1) for
+// the duration of run(). If an exception skipped putting 0 back, every later
+// run() on the same Bench would quietly stop sizing its epochs. NOLINTNEXTLINE
+TEST_CASE("unit_setup_restores_epoch_iterations_when_op_throws") {
+    ankerl::nanobench::Bench bench;
+    bench.output(nullptr).warmup(0).epochs(3).performanceCounters(false);
+
+    size_t calls = 0;
+    auto const throwOnSecondCall = [&] {
+        bench.setup([] {}).run([&] {
+            if (++calls == 2) {
+                throw std::runtime_error("op failed");
+            }
+        });
+    };
+    CHECK_THROWS_AS(throwOnSecondCall(), std::runtime_error);
+    REQUIRE(bench.epochIterations() == 0);
+
+    int x = 0;
+    bench.run([&] {
+        ankerl::nanobench::doNotOptimizeAway(++x);
+    });
+    REQUIRE(bench.results().back().median(
+                ankerl::nanobench::Result::Measure::iterations) > 1.0);
+}
+
+namespace {
+
+// Same rule as nanobench's own: unset, or set to "0".
+bool warningsEnabled() {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    char const* const suppress = std::getenv("NANOBENCH_SUPPRESS_WARNINGS");
+    return suppress == nullptr || std::string(suppress) == "0";
+}
+
+// The table line that carries the given benchmark name, or empty: getline
+// clears the string before it reads, so a search that runs off the end leaves
+// it empty. One return, so clang's -Wnrvo has nothing to say.
+std::string rowOf(std::string const& table, std::string const& name) {
+    std::istringstream lines(table);
+    std::string line;
+    while (std::getline(lines, line) &&
+           line.find("`" + name + "`") == std::string::npos) {
+    }
+    return line;
+}
+
+} // namespace
+
+// setup() measures one call per epoch, and every epoch includes a call to the
+// clock that costs about as much as a fast op. The result is biased rather
+// than noisy, and on a coarse clock every epoch reads the same, so err% alone
+// would show 0.0% for a number that is far off. NOLINTNEXTLINE
+TEST_CASE("unit_setup_warns_when_an_epoch_is_too_short_for_the_clock") {
+    if (!warningsEnabled()) {
+        MESSAGE("NANOBENCH_SUPPRESS_WARNINGS is set, skipping");
+        return;
+    }
+    std::ostringstream out;
+    ankerl::nanobench::Bench bench;
+    bench.output(&out)
+        .title("epoch too short for the clock")
+        .epochs(5)
+        .performanceCounters(false);
+
+    int x = 0;
+    bench
+        .setup([&] {
+            x = 0;
+        })
+        .run("tiny", [&] {
+            ankerl::nanobench::doNotOptimizeAway(++x);
+        });
+    bench.setup([] {}).run("one millisecond", [] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+
+    // What counts is the whole epoch, not one call: a thousand calls of a
+    // loop over a thousand increments are far above any clock's resolution
+    // even where a single call alone might not be.
+    bench.epochIterations(1000).setup([] {}).run("long epoch", [&] {
+        for (int i = 0; i < 1000; ++i) {
+            ankerl::nanobench::doNotOptimizeAway(++x);
+        }
+    });
+
+    auto const tiny = rowOf(out.str(), "tiny");
+    INFO(out.str());
+    REQUIRE(tiny.find(":wavy_dash:") != std::string::npos);
+    REQUIRE(tiny.find("Too short for the clock with ~1.0 iters.") !=
+            std::string::npos);
+
+    // The suggestion is scaled up to what automatic sizing would aim for: a
+    // target of at most 100ms (maxEpochTime) over an epoch counted as at least
+    // one clock tick, which is no shorter than 1ns on any clock there is.
+    std::string const eg = "Increase `epochIterations` to e.g. ";
+    auto const at = tiny.find(eg);
+    REQUIRE(at != std::string::npos);
+    auto const suggested = std::stoull(tiny.substr(at + eg.size()));
+    CHECK(suggested >= 10);
+    CHECK(suggested <= 100000000);
+
+    // a millisecond is far above any clock's resolution
+    auto const slow = rowOf(out.str(), "one millisecond");
+    REQUIRE(!slow.empty());
+    CHECK(slow.find("Too short") == std::string::npos);
+
+    auto const longEpoch = rowOf(out.str(), "long epoch");
+    REQUIRE(!longEpoch.empty());
+    CHECK(longEpoch.find("Too short") == std::string::npos);
+}
+
+// An exact epochIterations() ignores minEpochIterations(), so advice to raise
+// the latter would change nothing. setup() makes the count exact. Alternating
+// sleeps of 1ms and 5ms per epoch make the spread certain. NOLINTNEXTLINE
+TEST_CASE("unit_unstable_note_names_the_setting_that_applies") {
+    if (!warningsEnabled()) {
+        MESSAGE("NANOBENCH_SUPPRESS_WARNINGS is set, skipping");
+        return;
+    }
+    std::ostringstream out;
+    ankerl::nanobench::Bench bench;
+    bench.output(&out)
+        .title("unstable note")
+        .warmup(0)
+        .epochs(4)
+        .performanceCounters(false);
+
+    bool longOne = false;
+    bench
+        .setup([&] {
+            longOne = !longOne;
+        })
+        .run("alternating", [&] {
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(longOne ? 5 : 1));
+        });
+
+    auto const row = rowOf(out.str(), "alternating");
+    INFO(out.str());
+    REQUIRE(row.find("Unstable with ~1.0 iters.") != std::string::npos);
+    CHECK(row.find("Increase `epochIterations` to e.g. 10)") !=
+          std::string::npos);
+    CHECK(row.find("minEpochIterations") == std::string::npos);
 }

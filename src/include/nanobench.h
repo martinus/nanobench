@@ -1422,8 +1422,10 @@ public:
          If several calls can share the prepared state, raise
          :cpp:func:`epochIterations() <ankerl::nanobench::Bench::epochIterations()>` to amortize timing overhead.
 
-         Timing a single call can be noisy near the clock's resolution. For fast operations that
-         consume their input, time the setup separately and subtract it from the combined time.
+         A single call is timed together with one read of the clock, which costs about one clock
+         resolution - some 20ns on Linux. For fast operations that is a bias that ``err%`` does not show,
+         so such a row is marked as too short for the clock. For fast operations that consume their
+         input, time the setup separately and subtract it from the combined time.
 
          Timers are deliberately not started and stopped inside an epoch: for anything fast that
          costs more than the thing being measured, and the performance counters would have to be
@@ -3643,19 +3645,47 @@ struct IterationLogic::Impl {
             os << col.value();
         }
         os << "| ";
-        auto showUnstable = isWarningsEnabled() && rErrorMedian >= 0.05;
-        if (showUnstable) {
+        auto const note = instabilityNote(rErrorMedian);
+        if (!note.empty()) {
             os << ":wavy_dash: ";
         }
-        os << fmt::MarkDownCode(mBench.name());
-        if (showUnstable) {
-            auto avgIters = d(mTotalNumIters) / d(mBench.epochs());
-            auto suggestedIters = u64(avgIters * 10);
+        os << fmt::MarkDownCode(mBench.name()) << note << std::endl;
+    }
 
-            os << " (Unstable with ~" << detail::fmt::Number(1, 1, avgIters) << " iters. Increase `minEpochIterations` to e.g. "
-               << suggestedIters << ")";
+    // What to say after a benchmark's name when its number should not be trusted, or nothing.
+    //
+    // An epoch too short for the clock comes first, because it also hides the other reason: every
+    // epoch includes one Clock::now() call, which costs about one clockResolution(), so a single call
+    // to a 30ns op reads as 50ns. On a clock that ticks in 10ns steps every epoch then reads the same,
+    // and err% shows a reassuring 0.0%. Below 100 resolutions that bias exceeds 1%. Automatic sizing
+    // aims at clockResolutionMultiple() resolutions, so only an exact epochIterations() gets here -
+    // set by the user, or by setup(), which defaults to one call per epoch.
+    //
+    // An exact epochIterations() also ignores minEpochIterations(), so that is the knob to name then.
+    ANKERL_NANOBENCH(NODISCARD) std::string instabilityNote(double rErrorMedian) const {
+        if (!isWarningsEnabled()) {
+            return {};
         }
-        os << std::endl;
+        auto const exactIters = mBench.epochIterations();
+        auto const avgIters = d(mTotalNumIters) / d(mBench.epochs());
+        std::ostringstream note;
+        if (0 != exactIters) {
+            auto const resolution = d(clockResolution());
+            auto const epoch = mResult.median(Result::Measure::elapsed) * d(exactIters);
+            if (epoch < resolution * 100.0) {
+                // scaled to what automatic sizing would aim for. An epoch that read as zero ticks counts as
+                // one, so the ratio stays finite.
+                auto const suggestedIters = u64(d(exactIters) * d(mTargetRuntimePerEpoch) / (std::max)(epoch, resolution));
+                note << " (Too short for the clock with ~" << detail::fmt::Number(1, 1, avgIters)
+                     << " iters. Increase `epochIterations` to e.g. " << suggestedIters << ")";
+                return note.str();
+            }
+        }
+        if (rErrorMedian >= 0.05) {
+            note << " (Unstable with ~" << detail::fmt::Number(1, 1, avgIters) << " iters. Increase `"
+                 << (0 != exactIters ? "epochIterations" : "minEpochIterations") << "` to e.g. " << u64(avgIters * 10) << ")";
+        }
+        return note.str();
     }
 
     ANKERL_NANOBENCH(NODISCARD) bool isCloseEnoughForMeasurements(std::chrono::nanoseconds elapsed) const noexcept {
