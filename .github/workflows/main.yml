@@ -350,11 +350,17 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}
+      # The clang-cl that Visual Studio ships, not the first one on PATH. The image also installs a
+      # standalone LLVM into C:\Program Files\LLVM that lags behind, and the MSVC STL refuses a clang
+      # older than the one it was released with (STL1000) - which is how VS 18 turned this leg red.
+      # The host is x64 for both legs; the target comes from target_flag.
       - name: Compile and run
         shell: cmd
         run: |
-          clang-cl ${{ matrix.target_flag }} /std:c++17 /EHsc /W3 /I src\include /Fe:consumer.exe ^
-            src\test\app\nanobench.cpp src\test\cmake_consumer\consumer.cpp
+          set "CLANG_CL=%VCINSTALLDIR%Tools\Llvm\x64\bin\clang-cl.exe"
+          "%CLANG_CL%" --version || exit /b 1
+          "%CLANG_CL%" ${{ matrix.target_flag }} /std:c++17 /EHsc /W3 /I src\include /Fe:consumer.exe ^
+            src\test\app\nanobench.cpp src\test\cmake_consumer\consumer.cpp || exit /b 1
           consumer.exe
 
   # A Windows target where _MSC_VER is not defined - the other side of the same guard.
