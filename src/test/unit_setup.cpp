@@ -209,8 +209,10 @@ TEST_CASE("unit_setup_warns_when_an_epoch_is_too_short_for_the_clock") {
 }
 
 // An exact epochIterations() ignores minEpochIterations(), so advice to raise
-// the latter would change nothing. setup() makes the count exact. Alternating
-// sleeps of 1ms and 5ms per epoch make the spread certain. NOLINTNEXTLINE
+// the latter would change nothing. setup() makes the count exact. Epochs
+// alternate between 1ms and 5ms of busy waiting, which makes the spread
+// certain. Not sleep_for: Windows rounds both up to its ~15.6ms timer tick,
+// and the epochs come out the same. NOLINTNEXTLINE
 TEST_CASE("unit_unstable_note_names_the_setting_that_applies") {
     if (!warningsEnabled()) {
         MESSAGE("NANOBENCH_SUPPRESS_WARNINGS is set, skipping");
@@ -230,8 +232,10 @@ TEST_CASE("unit_unstable_note_names_the_setting_that_applies") {
             longOne = !longOne;
         })
         .run("alternating", [&] {
-            std::this_thread::sleep_for(
-                std::chrono::milliseconds(longOne ? 5 : 1));
+            auto const until = std::chrono::steady_clock::now() +
+                               std::chrono::milliseconds(longOne ? 5 : 1);
+            while (std::chrono::steady_clock::now() < until) {
+            }
         });
 
     auto const row = rowOf(out.str(), "alternating");
