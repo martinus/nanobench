@@ -366,9 +366,12 @@ When every single call really does destroy the state, you have two honest option
            .setup([&] { data = pristine; })
            .run("sort", [&] { std::sort(data.begin(), data.end()); });
 
-   The cost is accuracy: a single call is now timed against the clock's resolution, so this only
-   gives useful numbers when one call takes appreciably longer than that - roughly microseconds and
-   up. Expect a much larger ``err%``, and use many epochs.
+   The cost is accuracy: each epoch times the call together with one read of the clock, and that
+   read costs about as much as the clock's resolution - some 20ns on Linux. That is a bias, not
+   noise, so it only stops mattering when one call takes appreciably longer - roughly microseconds
+   and up. ``err%`` cannot show it: on a clock that ticks in coarse steps every epoch reads the
+   same, and ``err%`` comes out as 0.0%. So nanobench marks a row whose epochs are too short for the
+   clock, and suggests an ``epochIterations`` that would not be. Use many epochs.
 
 #. **Measure the setup separately and subtract it.** Benchmark just the restoration, then benchmark
    restoration plus operation, and take the difference. More work, but it keeps the tight measurement
