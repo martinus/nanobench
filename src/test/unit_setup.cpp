@@ -2,6 +2,7 @@
 #include <thirdparty/doctest/doctest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <sstream>
 #include <stdexcept>
@@ -144,6 +145,16 @@ std::string rowOf(std::string const& table, std::string const& name) {
     return row;
 }
 
+// The number that follows `prefix` in the row, or 0 when the prefix is not
+// there.
+uint64_t numberAfter(std::string const& row, std::string const& prefix) {
+    auto const at = row.find(prefix);
+    if (at == std::string::npos) {
+        return 0;
+    }
+    return std::stoull(row.substr(at + prefix.size()));
+}
+
 } // namespace
 
 // setup() measures one call per epoch, and every epoch includes a call to the
@@ -199,11 +210,9 @@ TEST_CASE("unit_setup_warns_when_an_epoch_is_too_short_for_the_clock") {
     // one clock tick, which is no shorter than 1ns on any clock there is.
     // With a setup, the advice says what following it means: more calls per
     // setup. For an op that consumes its input that would undo the setup.
-    std::string const eg =
-        "If calls can share one setup, increase `epochIterations` to e.g. ";
-    auto const at = tiny.find(eg);
-    REQUIRE(at != std::string::npos);
-    auto const suggested = std::stoull(tiny.substr(at + eg.size()));
+    auto const suggested = numberAfter(
+        tiny,
+        "If calls can share one setup, increase `epochIterations` to e.g. ");
     CHECK(suggested >= 10);
     CHECK(suggested <= 100000000);
 
@@ -219,27 +228,33 @@ TEST_CASE("unit_setup_warns_when_an_epoch_is_too_short_for_the_clock") {
     auto const noSetup = rowOf(out.str(), "tiny, no setup");
     CHECK(noSetup.find("Too short for the clock with ~1.0 iters. Increase "
                        "`epochIterations` to e.g. ") != std::string::npos);
+}
 
-    // A target lowered to one clock resolution still gets a suggestion that
-    // clears the threshold, rather than one at or below the current count.
-    std::ostringstream lowered;
-    ankerl::nanobench::Bench low;
-    low.output(&lowered)
+// A target lowered to one clock resolution still gets a suggestion that clears
+// the threshold, rather than one at or below the current count.
+// NOLINTNEXTLINE
+TEST_CASE("unit_too_short_suggestion_exceeds_the_current_count") {
+    if (!warningsEnabled()) {
+        MESSAGE("NANOBENCH_SUPPRESS_WARNINGS is set, skipping");
+        return;
+    }
+    std::ostringstream out;
+    ankerl::nanobench::Bench bench;
+    bench.output(&out)
         .title("lowered target")
         .epochs(5)
         .clockResolutionMultiple(1)
         .minEpochTime(std::chrono::nanoseconds(0))
         .epochIterations(1)
         .performanceCounters(false);
-    low.run("lowered", [&] {
+    int x = 0;
+    bench.run("lowered", [&] {
         ankerl::nanobench::doNotOptimizeAway(++x);
     });
-    auto const lowRow = rowOf(lowered.str(), "lowered");
-    INFO(lowered.str());
-    std::string const raise = "Increase `epochIterations` to e.g. ";
-    auto const raiseAt = lowRow.find(raise);
-    REQUIRE(raiseAt != std::string::npos);
-    CHECK(std::stoull(lowRow.substr(raiseAt + raise.size())) >= 2);
+
+    INFO(out.str());
+    CHECK(numberAfter(rowOf(out.str(), "lowered"),
+                      "Increase `epochIterations` to e.g. ") >= 2);
 }
 
 // An exact epochIterations() ignores minEpochIterations(), so advice to raise
@@ -278,4 +293,24 @@ TEST_CASE("unit_unstable_note_names_the_setting_that_applies") {
     CHECK(row.find("If calls can share one setup, increase `epochIterations` "
                    "to e.g. 10)") != std::string::npos);
     CHECK(row.find("minEpochIterations") == std::string::npos);
+}
+
+// The notes are the exception: a row that is long enough and steady gets
+// none. A single epoch makes that certain, since one epoch has an err% of
+// exactly 0 - an assertion about a real spread could flake. NOLINTNEXTLINE
+TEST_CASE("unit_steady_row_has_no_note") {
+    std::ostringstream out;
+    ankerl::nanobench::Bench bench;
+    bench.output(&out).title("steady row").epochs(1).performanceCounters(false);
+    bench.run("busy millisecond", [] {
+        auto const until =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+        while (std::chrono::steady_clock::now() < until) {
+        }
+    });
+
+    auto const row = rowOf(out.str(), "busy millisecond");
+    INFO(out.str());
+    REQUIRE(!row.empty());
+    CHECK(row.find(":wavy_dash:") == std::string::npos);
 }
