@@ -1532,7 +1532,8 @@ void doNotOptimizeAway(T& val) {
 ANKERL_NANOBENCH(IGNORE_EFFCPP_PUSH)
 class IterationLogic {
 public:
-    explicit IterationLogic(Bench const& bench);
+    // hasSetup: whether the benchmark runs a setup() before each epoch, which changes the advice it is given.
+    IterationLogic(Bench const& bench, bool hasSetup);
     IterationLogic(IterationLogic&&) = delete;
     IterationLogic& operator=(IterationLogic&&) = delete;
     IterationLogic(IterationLogic const&) = delete;
@@ -1881,10 +1882,18 @@ private:
 ANKERL_NANOBENCH(IGNORE_PADDED_POP)
 } // namespace detail
 
+namespace detail {
+// The setup Bench::run() passes to runImpl(): nothing, as a type of its own, so that runImpl() can tell a
+// benchmark that has a setup from one that does not.
+struct NoSetup {
+    void operator()() const noexcept {}
+};
+} // namespace detail
+
 template <typename Op>
 ANKERL_NANOBENCH_NO_SANITIZE("integer")
 Bench& Bench::run(Op&& op) {
-    auto setupOp = [] {};
+    detail::NoSetup setupOp;
     return runImpl(setupOp, std::forward<Op>(op));
 }
 
@@ -1892,7 +1901,7 @@ template <typename SetupOp, typename Op>
 ANKERL_NANOBENCH_NO_SANITIZE("integer")
 Bench& Bench::runImpl(SetupOp& setupOp, Op&& op) {
     // It is important that this method is kept short so the compiler can do better optimizations/ inlining of op()
-    detail::IterationLogic iterationLogic(*this);
+    detail::IterationLogic iterationLogic(*this, !std::is_same<typename std::remove_const<SetupOp>::type, detail::NoSetup>::value);
     auto& pc = detail::performanceCounters();
 
     while (auto n = iterationLogic.numIters()) {
@@ -3452,9 +3461,10 @@ ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 struct IterationLogic::Impl {
     enum class State { warmup, upscaling_runtime, measuring, endless };
 
-    explicit Impl(Bench const& bench)
+    Impl(Bench const& bench, bool hasSetup)
         : mBench(bench)
-        , mResult(bench.config()) {
+        , mResult(bench.config())
+        , mHasSetup(hasSetup) {
         printStabilityInformationOnce(mBench.output());
         printPerformanceCounterHintOnce(mBench.output(), mBench.performanceCounters());
 
@@ -3658,8 +3668,9 @@ struct IterationLogic::Impl {
     // epoch includes one Clock::now() call, which costs about one clockResolution(), so a single call
     // to a 30ns op reads as 50ns. On a clock that ticks in 10ns steps every epoch then reads the same,
     // and err% shows a reassuring 0.0%. Below 100 resolutions that bias exceeds 1%. Automatic sizing
-    // aims at clockResolutionMultiple() resolutions, so only an exact epochIterations() gets here -
-    // set by the user, or by setup(), which defaults to one call per epoch.
+    // aims at clockResolutionMultiple() resolutions - 1000 unless lowered - so with the defaults only
+    // an exact epochIterations() gets here: set by the user, or by setup(), which defaults to one call
+    // per epoch.
     //
     // An exact epochIterations() also ignores minEpochIterations(), so that is the knob to name then.
     ANKERL_NANOBENCH(NODISCARD) std::string instabilityNote(double rErrorMedian) const {
@@ -3668,24 +3679,32 @@ struct IterationLogic::Impl {
         }
         auto const exactIters = mBench.epochIterations();
         auto const avgIters = d(mTotalNumIters) / d(mBench.epochs());
-        std::ostringstream note;
         if (0 != exactIters) {
             auto const resolution = d(clockResolution());
             auto const epoch = mResult.median(Result::Measure::elapsed) * d(exactIters);
             if (epoch < resolution * 100.0) {
-                // scaled to what automatic sizing would aim for. An epoch that read as zero ticks counts as
-                // one, so the ratio stays finite.
-                auto const suggestedIters = u64(d(exactIters) * d(mTargetRuntimePerEpoch) / (std::max)(epoch, resolution));
-                note << " (Too short for the clock with ~" << detail::fmt::Number(1, 1, avgIters)
-                     << " iters. Increase `epochIterations` to e.g. " << suggestedIters << ")";
-                return note.str();
+                // Scaled to what automatic sizing would aim for, and never below the threshold itself, or a
+                // lowered target could suggest fewer iterations than there are. An epoch that read as zero
+                // ticks counts as one, so the ratio stays finite.
+                auto const aim = (std::max)(d(mTargetRuntimePerEpoch), resolution * 100.0);
+                auto const suggestedIters = u64(d(exactIters) * aim / (std::max)(epoch, resolution));
+                return " (Too short for the clock with ~" + fmt::Number(1, 1, avgIters).to_s() + " iters. " +
+                       raiseAdvice("epochIterations", suggestedIters) + ")";
             }
         }
         if (rErrorMedian >= 0.05) {
-            note << " (Unstable with ~" << detail::fmt::Number(1, 1, avgIters) << " iters. Increase `"
-                 << (0 != exactIters ? "epochIterations" : "minEpochIterations") << "` to e.g. " << u64(avgIters * 10) << ")";
+            return " (Unstable with ~" + fmt::Number(1, 1, avgIters).to_s() + " iters. " +
+                   raiseAdvice(0 != exactIters ? "epochIterations" : "minEpochIterations", u64(avgIters * 10)) + ")";
         }
-        return note.str();
+        return {};
+    }
+
+    // More calls per epoch with a setup() means more calls per setup, which is only right when they can
+    // share it. For an op that consumes its input, the bare advice would bring back exactly the
+    // measurement setup() is there to prevent: one call on fresh input and the rest on what it left.
+    ANKERL_NANOBENCH(NODISCARD) std::string raiseAdvice(char const* setting, uint64_t to) const {
+        return std::string(mHasSetup ? "If calls can share one setup, increase `" : "Increase `") + setting + "` to e.g. " +
+               fmt::to_s(to);
     }
 
     ANKERL_NANOBENCH(NODISCARD) bool isCloseEnoughForMeasurements(std::chrono::nanoseconds elapsed) const noexcept {
@@ -3700,11 +3719,12 @@ struct IterationLogic::Impl {
     std::chrono::nanoseconds mTotalElapsed{};          // NOLINT(misc-non-private-member-variables-in-classes)
     uint64_t mTotalNumIters = 0;                       // NOLINT(misc-non-private-member-variables-in-classes)
     State mState = State::upscaling_runtime;           // NOLINT(misc-non-private-member-variables-in-classes)
+    bool mHasSetup = false;                            // NOLINT(misc-non-private-member-variables-in-classes)
 };
 ANKERL_NANOBENCH(IGNORE_PADDED_POP)
 
-IterationLogic::IterationLogic(Bench const& bench)
-    : mPimpl(new Impl(bench)) {}
+IterationLogic::IterationLogic(Bench const& bench, bool hasSetup)
+    : mPimpl(new Impl(bench, hasSetup)) {}
 
 IterationLogic::~IterationLogic() {
     delete mPimpl;

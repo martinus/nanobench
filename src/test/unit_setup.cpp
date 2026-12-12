@@ -131,16 +131,17 @@ bool warningsEnabled() {
     return suppress == nullptr || std::string(suppress) == "0";
 }
 
-// The table line that carries the given benchmark name, or empty: getline
-// clears the string before it reads, so a search that runs off the end leaves
-// it empty. One return, so clang's -Wnrvo has nothing to say.
+// The table line that carries the given benchmark name, or empty.
 std::string rowOf(std::string const& table, std::string const& name) {
     std::istringstream lines(table);
     std::string line;
-    while (std::getline(lines, line) &&
-           line.find("`" + name + "`") == std::string::npos) {
+    std::string row;
+    while (row.empty() && std::getline(lines, line)) {
+        if (line.find("`" + name + "`") != std::string::npos) {
+            row = line;
+        }
     }
-    return line;
+    return row;
 }
 
 } // namespace
@@ -182,6 +183,11 @@ TEST_CASE("unit_setup_warns_when_an_epoch_is_too_short_for_the_clock") {
         }
     });
 
+    // the same note without a setup, where raising the count has no catch
+    bench.epochIterations(1).run("tiny, no setup", [&] {
+        ankerl::nanobench::doNotOptimizeAway(++x);
+    });
+
     auto const tiny = rowOf(out.str(), "tiny");
     INFO(out.str());
     REQUIRE(tiny.find(":wavy_dash:") != std::string::npos);
@@ -191,7 +197,10 @@ TEST_CASE("unit_setup_warns_when_an_epoch_is_too_short_for_the_clock") {
     // The suggestion is scaled up to what automatic sizing would aim for: a
     // target of at most 100ms (maxEpochTime) over an epoch counted as at least
     // one clock tick, which is no shorter than 1ns on any clock there is.
-    std::string const eg = "Increase `epochIterations` to e.g. ";
+    // With a setup, the advice says what following it means: more calls per
+    // setup. For an op that consumes its input that would undo the setup.
+    std::string const eg =
+        "If calls can share one setup, increase `epochIterations` to e.g. ";
     auto const at = tiny.find(eg);
     REQUIRE(at != std::string::npos);
     auto const suggested = std::stoull(tiny.substr(at + eg.size()));
@@ -206,6 +215,31 @@ TEST_CASE("unit_setup_warns_when_an_epoch_is_too_short_for_the_clock") {
     auto const longEpoch = rowOf(out.str(), "long epoch");
     REQUIRE(!longEpoch.empty());
     CHECK(longEpoch.find("Too short") == std::string::npos);
+
+    auto const noSetup = rowOf(out.str(), "tiny, no setup");
+    CHECK(noSetup.find("Too short for the clock with ~1.0 iters. Increase "
+                       "`epochIterations` to e.g. ") != std::string::npos);
+
+    // A target lowered to one clock resolution still gets a suggestion that
+    // clears the threshold, rather than one at or below the current count.
+    std::ostringstream lowered;
+    ankerl::nanobench::Bench low;
+    low.output(&lowered)
+        .title("lowered target")
+        .epochs(5)
+        .clockResolutionMultiple(1)
+        .minEpochTime(std::chrono::nanoseconds(0))
+        .epochIterations(1)
+        .performanceCounters(false);
+    low.run("lowered", [&] {
+        ankerl::nanobench::doNotOptimizeAway(++x);
+    });
+    auto const lowRow = rowOf(lowered.str(), "lowered");
+    INFO(lowered.str());
+    std::string const raise = "Increase `epochIterations` to e.g. ";
+    auto const raiseAt = lowRow.find(raise);
+    REQUIRE(raiseAt != std::string::npos);
+    CHECK(std::stoull(lowRow.substr(raiseAt + raise.size())) >= 2);
 }
 
 // An exact epochIterations() ignores minEpochIterations(), so advice to raise
@@ -241,7 +275,7 @@ TEST_CASE("unit_unstable_note_names_the_setting_that_applies") {
     auto const row = rowOf(out.str(), "alternating");
     INFO(out.str());
     REQUIRE(row.find("Unstable with ~1.0 iters.") != std::string::npos);
-    CHECK(row.find("Increase `epochIterations` to e.g. 10)") !=
-          std::string::npos);
+    CHECK(row.find("If calls can share one setup, increase `epochIterations` "
+                   "to e.g. 10)") != std::string::npos);
     CHECK(row.find("minEpochIterations") == std::string::npos);
 }
