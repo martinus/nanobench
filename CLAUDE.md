@@ -149,7 +149,7 @@ podman run --rm -v "$PWD:/src" -w /src ubuntu:24.04 bash -c '
   clang-tidy-18 -p b src/test/app/nanobench.cpp'
 ```
 
-Six rules for editing the header, each of which costs a round trip when forgotten:
+Seven rules for editing the header, each of which costs a round trip when forgotten:
 
 - `-Wfloat-equal` is on, so never compare a double with `==`/`!=` — use `x <= 0.0` and friends.
 - A new free function in the implementation block needs a declaration in the declarations block
@@ -167,6 +167,13 @@ Six rules for editing the header, each of which costs a round trip when forgotte
   the text verbatim, so the reader sees the literal characters `:ref:`. They only work inside a
   `@verbatim embed:rst` block, which must **not** be asterisk-prefixed. Grep the built HTML for
   `:cpp:` and `:ref:` after touching a doc comment; there is no warning.
+- A function returning a reference into `*this` or into a parameter - every chaining `Bench&`
+  setter, every `const&` getter, every `std::ostream&` writer - takes `ANKERL_NANOBENCH(LIFETIMEBOUND)`
+  on its declaration: after the parameter list for `*this`, after the parameter's name otherwise.
+  clang 23's `-Weverything` fails the build without it. A body ending in `return os << x;` cannot be
+  verified against the annotation and fails too, so stream first and `return os;` after. The two
+  lifetime diagnostics that are wrong about this header are switched off at its top, not in CMake,
+  so a consumer's `-Weverything` build stays clean as well.
 
 There are **two** clang-format configs: `src/include/.clang-format` (135 columns, the header) and
 `src/.clang-format` (80 columns, everything under `src/test/`). `lint-clang-format.py` only looks at

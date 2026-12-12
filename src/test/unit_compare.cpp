@@ -1233,7 +1233,8 @@ TEST_CASE("unit_compare_resolves_a_two_fold_difference") {
     // 1.0. Over 9000 comparisons on fifteen runners the memory chain failed
     // this test's assertions 10 times, all on Intel; 4500 with the register
     // chain never did.
-    auto const steps = [](Work& work, uint64_t count) {
+    auto const steps = [](Work& work ANKERL_NANOBENCH(LIFETIMEBOUND),
+                          uint64_t count) {
         return [&work, count] {
             work.steps(count);
         };

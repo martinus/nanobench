@@ -84,6 +84,40 @@
 #    define ANKERL_NANOBENCH_PRIVATE_IGNORE_PADDED_POP()
 #endif
 
+// Marks a function whose result refers into *this (after the parameter list) or into a parameter
+// (after that parameter's name), so clang can warn when the result outlives what it refers to:
+// `std::string const& n = Bench().name();` dangles. clang 23's -Weverything also asks for it.
+#if defined(__clang__) && defined(__has_cpp_attribute)
+#    if __has_cpp_attribute(clang::lifetimebound)
+#        define ANKERL_NANOBENCH_PRIVATE_LIFETIMEBOUND() [[clang::lifetimebound]]
+#    endif
+#endif
+#if !defined(ANKERL_NANOBENCH_PRIVATE_LIFETIMEBOUND)
+#    define ANKERL_NANOBENCH_PRIVATE_LIFETIMEBOUND()
+#endif
+
+// The rest of clang 23's lifetime analysis is wrong about this header in two ways, so it is switched off
+// here rather than in every consumer's -Weverything build:
+//   -Wlifetime-safety-invalidation  reports an out-parameter as used after invalidation whenever it is
+//                                   written twice - `reason = parse(...); if (reason.empty())`, or a
+//                                   second push_back onto `errors`
+//   -Wlifetime-safety-intra-tu-constructor-suggestions  asks for lifetimebound on SetupRunner's
+//                                   by-value setup lambda, which is copied in; marked, it would warn
+//                                   on `auto runner = bench.setup(f);` for nothing
+// Only the second is narrowed to where it fires, because everywhere else its suggestions are right.
+#if defined(__clang__) && defined(__has_warning)
+#    if __has_warning("-Wlifetime-safety-invalidation") && __has_warning("-Wlifetime-safety-intra-tu-constructor-suggestions")
+#        define ANKERL_NANOBENCH_PRIVATE_LIFETIME_SAFETY() 1
+#    endif
+#endif
+#if !defined(ANKERL_NANOBENCH_PRIVATE_LIFETIME_SAFETY)
+#    define ANKERL_NANOBENCH_PRIVATE_LIFETIME_SAFETY() 0
+#endif
+#if ANKERL_NANOBENCH(LIFETIME_SAFETY)
+#    pragma clang diagnostic push
+#    pragma clang diagnostic ignored "-Wlifetime-safety-invalidation"
+#endif
+
 #if defined(__GNUC__)
 #    define ANKERL_NANOBENCH_PRIVATE_IGNORE_EFFCPP_PUSH() _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Weffc++\"")
 #    define ANKERL_NANOBENCH_PRIVATE_IGNORE_EFFCPP_POP() _Pragma("GCC diagnostic pop")
@@ -566,7 +600,7 @@ public:
     // all values are scaled by iters (except iters...)
     void add(Clock::duration totalElapsed, uint64_t iters, detail::PerformanceCounters const& pc);
 
-    ANKERL_NANOBENCH(NODISCARD) Config const& config() const noexcept;
+    ANKERL_NANOBENCH(NODISCARD) Config const& config() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     ANKERL_NANOBENCH(NODISCARD) double median(Measure m) const;
     ANKERL_NANOBENCH(NODISCARD) double medianAbsolutePercentError(Measure m) const;
@@ -575,8 +609,8 @@ public:
     ANKERL_NANOBENCH(NODISCARD) double sumProduct(Measure m1, Measure m2) const noexcept;
     ANKERL_NANOBENCH(NODISCARD) double minimum(Measure m) const noexcept;
     ANKERL_NANOBENCH(NODISCARD) double maximum(Measure m) const noexcept;
-    ANKERL_NANOBENCH(NODISCARD) std::string const& context(char const* variableName) const;
-    ANKERL_NANOBENCH(NODISCARD) std::string const& context(std::string const& variableName) const;
+    ANKERL_NANOBENCH(NODISCARD) std::string const& context(char const* variableName) const ANKERL_NANOBENCH(LIFETIMEBOUND);
+    ANKERL_NANOBENCH(NODISCARD) std::string const& context(std::string const& variableName) const ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     ANKERL_NANOBENCH(NODISCARD) bool has(Measure m) const noexcept;
     ANKERL_NANOBENCH(NODISCARD) double get(size_t idx, Measure m) const;
@@ -590,7 +624,7 @@ private:
     // The per-epoch values of one measure. Every accessor above goes through this, so how the
     // measures are stored - including the extra slot the constructor explains - is written down once
     // rather than asserted at a dozen call sites.
-    ANKERL_NANOBENCH(NODISCARD) std::vector<double> const& measurements(Measure m) const;
+    ANKERL_NANOBENCH(NODISCARD) std::vector<double> const& measurements(Measure m) const ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     Config mConfig{};
     std::vector<std::vector<double>> mNameToMeasurements{};
@@ -641,7 +675,7 @@ public:
     ANKERL_NANOBENCH(NODISCARD) size_t size() const noexcept;
 
     /// Entry 0 is the baseline.
-    ANKERL_NANOBENCH(NODISCARD) Entry const& operator[](size_t idx) const;
+    ANKERL_NANOBENCH(NODISCARD) Entry const& operator[](size_t idx) const ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /// Number of paired rounds each alternative was measured over.
     ANKERL_NANOBENCH(NODISCARD) size_t rounds() const noexcept;
@@ -676,7 +710,7 @@ ANKERL_NANOBENCH(IGNORE_PADDED_POP)
 
 /// Writes the comparison as a markdown table, in the same shape as an ordinary benchmark table, with
 /// a summary line under it.
-std::ostream& operator<<(std::ostream& os, CompareResult const& compareResult);
+std::ostream& operator<<(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND), CompareResult const& compareResult);
 
 /**
  * An extremely fast random generator. Currently, this implements *RomuDuoJr*, developed by Mark Overton. Source:
@@ -885,18 +919,18 @@ public:
      */
     template <typename Op>
     ANKERL_NANOBENCH(NOINLINE)
-    Bench& run(char const* benchmarkName, Op&& op);
+    Bench& run(char const* benchmarkName, Op&& op) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     template <typename Op>
     ANKERL_NANOBENCH(NOINLINE)
-    Bench& run(std::string const& benchmarkName, Op&& op);
+    Bench& run(std::string const& benchmarkName, Op&& op) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
 #if ANKERL_NANOBENCH(HAS_STRING_VIEW)
     /// Same as run(char const* benchmarkName, Op op), for a std::string_view name. Only available
     /// when compiling as C++17 or newer.
     template <typename Op>
     ANKERL_NANOBENCH(NOINLINE)
-    Bench& run(std::string_view benchmarkName, Op&& op);
+    Bench& run(std::string_view benchmarkName, Op&& op) ANKERL_NANOBENCH(LIFETIMEBOUND);
 #endif
 
     /**
@@ -905,7 +939,7 @@ public:
      */
     template <typename Op>
     ANKERL_NANOBENCH(NOINLINE)
-    Bench& run(Op&& op);
+    Bench& run(Op&& op) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /**
      * @brief Compares alternatives against each other, paired and interleaved.
@@ -977,22 +1011,22 @@ public:
      *
      * @param benchmarkTitle The title of the benchmark.
      */
-    Bench& title(char const* benchmarkTitle);
-    Bench& title(std::string const& benchmarkTitle);
+    Bench& title(char const* benchmarkTitle) ANKERL_NANOBENCH(LIFETIMEBOUND);
+    Bench& title(std::string const& benchmarkTitle) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /**
      * @brief Gets the title of the benchmark
      */
-    ANKERL_NANOBENCH(NODISCARD) std::string const& title() const noexcept;
+    ANKERL_NANOBENCH(NODISCARD) std::string const& title() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /// Name of the benchmark, will be shown in the table row.
-    Bench& name(char const* benchmarkName);
-    Bench& name(std::string const& benchmarkName);
+    Bench& name(char const* benchmarkName) ANKERL_NANOBENCH(LIFETIMEBOUND);
+    Bench& name(std::string const& benchmarkName) ANKERL_NANOBENCH(LIFETIMEBOUND);
 #if ANKERL_NANOBENCH(HAS_STRING_VIEW)
     /// Only available when compiling as C++17 or newer. @see name()
-    Bench& name(std::string_view benchmarkName);
+    Bench& name(std::string_view benchmarkName) ANKERL_NANOBENCH(LIFETIMEBOUND);
 #endif
-    ANKERL_NANOBENCH(NODISCARD) std::string const& name() const noexcept;
+    ANKERL_NANOBENCH(NODISCARD) std::string const& name() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /**
      * @brief Set context information.
@@ -1006,8 +1040,8 @@ public:
      * @param variableName The name of the context variable.
      * @param variableValue The value of the context variable.
      */
-    Bench& context(char const* variableName, char const* variableValue);
-    Bench& context(std::string const& variableName, std::string const& variableValue);
+    Bench& context(char const* variableName, char const* variableValue) ANKERL_NANOBENCH(LIFETIMEBOUND);
+    Bench& context(std::string const& variableName, std::string const& variableValue) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /**
      * @brief Reset context information.
@@ -1017,7 +1051,7 @@ public:
      *
      * @see context
      */
-    Bench& clearContext();
+    Bench& clearContext() ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /**
      * @brief Sets the batch size.
@@ -1029,7 +1063,7 @@ public:
      * @param b batch size
      */
     template <typename T>
-    Bench& batch(T b) noexcept;
+    Bench& batch(T b) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) double batch() const noexcept;
 
     /**
@@ -1040,9 +1074,9 @@ public:
      *
      * @param unit The unit name.
      */
-    Bench& unit(char const* unit);
-    Bench& unit(std::string const& unit);
-    ANKERL_NANOBENCH(NODISCARD) std::string const& unit() const noexcept;
+    Bench& unit(char const* unit) ANKERL_NANOBENCH(LIFETIMEBOUND);
+    Bench& unit(std::string const& unit) ANKERL_NANOBENCH(LIFETIMEBOUND);
+    ANKERL_NANOBENCH(NODISCARD) std::string const& unit() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /**
      * @brief Sets the time unit to be used for the default output.
@@ -1053,9 +1087,9 @@ public:
      * @param tu Time unit to display the results in, default is 1ns.
      * @param tuName Name for the time unit, default is "ns"
      */
-    Bench& timeUnit(std::chrono::duration<double> const& tu, std::string const& tuName);
-    ANKERL_NANOBENCH(NODISCARD) std::string const& timeUnitName() const noexcept;
-    ANKERL_NANOBENCH(NODISCARD) std::chrono::duration<double> const& timeUnit() const noexcept;
+    Bench& timeUnit(std::chrono::duration<double> const& tu, std::string const& tuName) ANKERL_NANOBENCH(LIFETIMEBOUND);
+    ANKERL_NANOBENCH(NODISCARD) std::string const& timeUnitName() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
+    ANKERL_NANOBENCH(NODISCARD) std::chrono::duration<double> const& timeUnit() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /**
      * @brief Set the output stream where the resulting markdown table will be printed to.
@@ -1064,7 +1098,7 @@ public:
      *
      * @param outstream Pointer to output stream, can be `nullptr`.
      */
-    Bench& output(std::ostream* outstream) noexcept;
+    Bench& output(std::ostream* outstream) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) std::ostream* output() const noexcept;
 
     /**
@@ -1087,7 +1121,7 @@ public:
      *
      * @param multiple Target number of times of clock resolution. Usually 1000 is a good compromise between runtime and accuracy.
      */
-    Bench& clockResolutionMultiple(size_t multiple) noexcept;
+    Bench& clockResolutionMultiple(size_t multiple) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) size_t clockResolutionMultiple() const noexcept;
 
     /**
@@ -1105,7 +1139,7 @@ public:
      *
      * @param numEpochs Number of epochs.
      */
-    Bench& epochs(size_t numEpochs) noexcept;
+    Bench& epochs(size_t numEpochs) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) size_t epochs() const noexcept;
 
     /**
@@ -1144,14 +1178,14 @@ public:
      *
      * @param width Interval width to aim for, in log space. 0 disables.
      */
-    Bench& targetIntervalWidth(double width) noexcept;
+    Bench& targetIntervalWidth(double width) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) double targetIntervalWidth() const noexcept;
 
     /**
      * @brief Upper limit on the rounds Bench::compare() runs when targetIntervalWidth() is set.
      *        Default 1000.
      */
-    Bench& maxEpochs(size_t numEpochs) noexcept;
+    Bench& maxEpochs(size_t numEpochs) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) size_t maxEpochs() const noexcept;
 
     /**
@@ -1164,7 +1198,7 @@ public:
      *
      * @param t Maximum target runtime for a single epoch.
      */
-    Bench& maxEpochTime(std::chrono::nanoseconds t) noexcept;
+    Bench& maxEpochTime(std::chrono::nanoseconds t) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) std::chrono::nanoseconds maxEpochTime() const noexcept;
 
     /**
@@ -1177,7 +1211,7 @@ public:
      *
      * @param t Minimum time each epoch should take.
      */
-    Bench& minEpochTime(std::chrono::nanoseconds t) noexcept;
+    Bench& minEpochTime(std::chrono::nanoseconds t) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) std::chrono::nanoseconds minEpochTime() const noexcept;
 
     /**
@@ -1190,7 +1224,7 @@ public:
      *
      * @param numIters Minimum number of iterations per epoch.
      */
-    Bench& minEpochIterations(uint64_t numIters) noexcept;
+    Bench& minEpochIterations(uint64_t numIters) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) uint64_t minEpochIterations() const noexcept;
 
     /**
@@ -1199,7 +1233,7 @@ public:
      *
      * @param numIters Exact number of iterations to use. Set to 0 to use the default for the run.
      */
-    Bench& epochIterations(uint64_t numIters) noexcept;
+    Bench& epochIterations(uint64_t numIters) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) uint64_t epochIterations() const noexcept;
 
     /**
@@ -1211,7 +1245,7 @@ public:
      *
      * @param numWarmupIters Number of warmup iterations.
      */
-    Bench& warmup(uint64_t numWarmupIters) noexcept;
+    Bench& warmup(uint64_t numWarmupIters) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) uint64_t warmup() const noexcept;
 
     /**
@@ -1232,7 +1266,7 @@ public:
      *
      * @param isRelativeEnabled True to enable processing
      */
-    Bench& relative(bool isRelativeEnabled) noexcept;
+    Bench& relative(bool isRelativeEnabled) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) bool relative() const noexcept;
 
     /**
@@ -1243,7 +1277,7 @@ public:
      *
      * @param showPerformanceCounters True to enable, false to disable.
      */
-    Bench& performanceCounters(bool showPerformanceCounters) noexcept;
+    Bench& performanceCounters(bool showPerformanceCounters) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) bool performanceCounters() const noexcept;
 
     /**
@@ -1262,10 +1296,10 @@ public:
      *
      * @param column The column to hide.
      */
-    Bench& hideColumn(Column column) noexcept;
+    Bench& hideColumn(Column column) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /// Shows a column hidden with hideColumn() again. @see hideColumn()
-    Bench& showColumn(Column column) noexcept;
+    Bench& showColumn(Column column) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /// True when @p column is not hidden. A column can still be absent from the table for other
     /// reasons - `relative` without relative(), or the counter columns off Linux. @see hideColumn()
@@ -1286,10 +1320,10 @@ public:
      *
      * @param variableName Name of the context variable to show. @see context()
      */
-    Bench& contextColumn(std::string const& variableName);
+    Bench& contextColumn(std::string const& variableName) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /// Removes all columns added with contextColumn(). @see contextColumn()
-    Bench& clearContextColumns() noexcept;
+    Bench& clearContextColumns() noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /**
      * @brief Retrieves all benchmark results collected by the bench object so far.
@@ -1299,7 +1333,7 @@ public:
      *
      * @return All results collected so far.
      */
-    ANKERL_NANOBENCH(NODISCARD) std::vector<Result> const& results() const noexcept;
+    ANKERL_NANOBENCH(NODISCARD) std::vector<Result> const& results() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /*!
       @verbatim embed:rst
@@ -1309,7 +1343,7 @@ public:
       @endverbatim
      */
     template <typename Arg>
-    Bench& doNotOptimizeAway(Arg&& arg);
+    Bench& doNotOptimizeAway(Arg&& arg) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /*!
       @verbatim embed:rst
@@ -1326,7 +1360,7 @@ public:
       @param n Length of N for the next benchmark run, so it is possible to calculate `bigO`.
      */
     template <typename T>
-    Bench& complexityN(T n) noexcept;
+    Bench& complexityN(T n) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) double complexityN() const noexcept;
 
     /*!
@@ -1398,11 +1432,11 @@ public:
 
       @endverbatim
      */
-    Bench& render(char const* templateContent, std::ostream& os);
-    Bench& render(std::string const& templateContent, std::ostream& os);
+    Bench& render(char const* templateContent, std::ostream& os) ANKERL_NANOBENCH(LIFETIMEBOUND);
+    Bench& render(std::string const& templateContent, std::ostream& os) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
-    Bench& config(Config const& benchmarkConfig);
-    ANKERL_NANOBENCH(NODISCARD) Config const& config() const noexcept;
+    Bench& config(Config const& benchmarkConfig) ANKERL_NANOBENCH(LIFETIMEBOUND);
+    ANKERL_NANOBENCH(NODISCARD) Config const& config() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     /*!
       @brief Runs `setupOp()` once before each epoch, without measuring it.
@@ -1442,7 +1476,7 @@ public:
       @param setupOp The setup to run.
      */
     template <typename SetupOp>
-    detail::SetupRunner<SetupOp> setup(SetupOp setupOp);
+    detail::SetupRunner<SetupOp> setup(SetupOp setupOp) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
 private:
     // Collects the `name, op` pack into two flat vectors, once. Everything after this point is
@@ -1476,7 +1510,7 @@ private:
     static void compareEpoch(detail::ErasedOp const& op, uint64_t numIters, Result& result);
 
     template <typename SetupOp, typename Op>
-    Bench& runImpl(SetupOp& setupOp, Op&& op, bool hasSetup);
+    Bench& runImpl(SetupOp& setupOp, Op&& op, bool hasSetup) ANKERL_NANOBENCH(LIFETIMEBOUND);
 
     template <typename SetupOp>
     friend class detail::SetupRunner;
@@ -1533,7 +1567,7 @@ ANKERL_NANOBENCH(IGNORE_EFFCPP_PUSH)
 class IterationLogic {
 public:
     // hasSetup: whether the benchmark runs a setup() before each epoch, which changes the advice it is given.
-    IterationLogic(Bench const& bench, bool hasSetup);
+    IterationLogic(Bench const& bench ANKERL_NANOBENCH(LIFETIMEBOUND), bool hasSetup);
     IterationLogic(IterationLogic&&) = delete;
     IterationLogic& operator=(IterationLogic&&) = delete;
     IterationLogic(IterationLogic const&) = delete;
@@ -1565,8 +1599,8 @@ public:
     void endMeasure();
     void updateResults(uint64_t numIters);
 
-    ANKERL_NANOBENCH(NODISCARD) PerfCountSet<uint64_t> const& val() const noexcept;
-    ANKERL_NANOBENCH(NODISCARD) PerfCountSet<bool> const& has() const noexcept;
+    ANKERL_NANOBENCH(NODISCARD) PerfCountSet<uint64_t> const& val() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
+    ANKERL_NANOBENCH(NODISCARD) PerfCountSet<bool> const& has() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
 
 private:
 #if ANKERL_NANOBENCH(PERF_COUNTERS)
@@ -1746,7 +1780,7 @@ public:
 
     BigO(char const* bigOName, RangeMeasure const& scaledRangeMeasure);
     BigO(std::string bigOName, RangeMeasure const& scaledRangeMeasure);
-    ANKERL_NANOBENCH(NODISCARD) std::string const& name() const noexcept;
+    ANKERL_NANOBENCH(NODISCARD) std::string const& name() const noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) double constant() const noexcept;
     ANKERL_NANOBENCH(NODISCARD) double normalizedRootMeanSquare() const noexcept;
     ANKERL_NANOBENCH(NODISCARD) bool operator<(BigO const& other) const noexcept;
@@ -1756,8 +1790,8 @@ private:
     double mConstant{};
     double mNormalizedRootMeanSquare{};
 };
-std::ostream& operator<<(std::ostream& os, BigO const& bigO);
-std::ostream& operator<<(std::ostream& os, std::vector<ankerl::nanobench::BigO> const& bigOs);
+std::ostream& operator<<(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND), BigO const& bigO);
+std::ostream& operator<<(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND), std::vector<ankerl::nanobench::BigO> const& bigOs);
 
 } // namespace nanobench
 } // namespace ankerl
@@ -1830,15 +1864,22 @@ ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 template <typename SetupOp>
 class SetupRunner {
 public:
-    explicit SetupRunner(SetupOp setupOp, Bench& bench)
+#if ANKERL_NANOBENCH(LIFETIME_SAFETY)
+#    pragma clang diagnostic push
+#    pragma clang diagnostic ignored "-Wlifetime-safety-intra-tu-constructor-suggestions"
+#endif
+    explicit SetupRunner(SetupOp setupOp, Bench& bench ANKERL_NANOBENCH(LIFETIMEBOUND))
         : mSetupOp(std::move(setupOp))
         , mBench(bench) {}
+#if ANKERL_NANOBENCH(LIFETIME_SAFETY)
+#    pragma clang diagnostic pop
+#endif
 
     template <typename Op>
     ANKERL_NANOBENCH_NO_SANITIZE("integer")
     Bench& run(Op&& op) {
         struct Guard {
-            explicit Guard(Bench& bench) noexcept
+            explicit Guard(Bench& bench ANKERL_NANOBENCH(LIFETIMEBOUND)) noexcept
                 : mTarget(0 == bench.epochIterations() ? &bench : nullptr) {
                 if (mTarget != nullptr) {
                     mTarget->epochIterations(1); // Run setup before each measured call
@@ -2427,7 +2468,7 @@ static bool generateMeasureTag(std::string const& command, Result const& r, Resu
     return false;
 }
 
-static std::ostream& generateResultTag(Node const& n, Result const& r, std::ostream& out) {
+static std::ostream& generateResultTag(Node const& n, Result const& r, std::ostream& out ANKERL_NANOBENCH(LIFETIMEBOUND)) {
     if (generateConfigTag(n, r.config(), out)) {
         return out;
     }
@@ -2618,7 +2659,7 @@ namespace fmt {
 ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 class StreamStateRestorer {
 public:
-    explicit StreamStateRestorer(std::ostream& s);
+    explicit StreamStateRestorer(std::ostream& s ANKERL_NANOBENCH(LIFETIMEBOUND));
     ~StreamStateRestorer();
 
     // sets back all stream info that we remembered at construction
@@ -2647,8 +2688,8 @@ public:
     ANKERL_NANOBENCH(NODISCARD) std::string to_s() const;
 
 private:
-    friend std::ostream& operator<<(std::ostream& os, Number const& n);
-    std::ostream& write(std::ostream& os) const;
+    friend std::ostream& operator<<(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND), Number const& n);
+    std::ostream& write(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND)) const;
 
     int mWidth;
     int mPrecision;
@@ -2658,7 +2699,7 @@ private:
 // helper replacement for std::to_string of signed/unsigned numbers so we are locale independent
 std::string to_s(uint64_t n);
 
-std::ostream& operator<<(std::ostream& os, Number const& n);
+std::ostream& operator<<(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND), Number const& n);
 
 ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 class MarkDownColumn {
@@ -2691,13 +2732,13 @@ public:
     explicit MarkDownCode(std::string const& what);
 
 private:
-    friend std::ostream& operator<<(std::ostream& os, MarkDownCode const& mdCode);
-    std::ostream& write(std::ostream& os) const;
+    friend std::ostream& operator<<(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND), MarkDownCode const& mdCode);
+    std::ostream& write(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND)) const;
 
     std::string mWhat{};
 };
 
-std::ostream& operator<<(std::ostream& os, MarkDownCode const& mdCode);
+std::ostream& operator<<(std::ostream& os ANKERL_NANOBENCH(LIFETIMEBOUND), MarkDownCode const& mdCode);
 
 } // namespace fmt
 } // namespace detail
@@ -3453,7 +3494,7 @@ ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 struct IterationLogic::Impl {
     enum class State { warmup, upscaling_runtime, measuring, endless };
 
-    Impl(Bench const& bench, bool hasSetup)
+    Impl(Bench const& bench ANKERL_NANOBENCH(LIFETIMEBOUND), bool hasSetup)
         : mBench(bench)
         , mResult(bench.config())
         , mHasSetup(hasSetup) {
@@ -3856,7 +3897,7 @@ ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 class LinuxPerformanceCounters {
 public:
     struct Target {
-        Target(uint64_t* targetValue_, bool correctMeasuringOverhead_, bool correctLoopOverhead_)
+        Target(uint64_t* targetValue_ ANKERL_NANOBENCH(LIFETIMEBOUND), bool correctMeasuringOverhead_, bool correctLoopOverhead_)
             : targetValue(targetValue_)
             , correctMeasuringOverhead(correctMeasuringOverhead_)
             , correctLoopOverhead(correctLoopOverhead_) {}
@@ -4347,7 +4388,8 @@ MarkDownCode::MarkDownCode(std::string const& what) {
 }
 
 std::ostream& MarkDownCode::write(std::ostream& os) const {
-    return os << mWhat;
+    os << mWhat;
+    return os;
 }
 
 std::ostream& operator<<(std::ostream& os, MarkDownCode const& mdCode) {
@@ -5506,7 +5548,8 @@ bool BigO::operator<(BigO const& other) const noexcept {
 }
 
 std::ostream& operator<<(std::ostream& os, BigO const& bigO) {
-    return os << bigO.constant() << " * " << bigO.name() << ", rms=" << bigO.normalizedRootMeanSquare();
+    os << bigO.constant() << " * " << bigO.name() << ", rms=" << bigO.normalizedRootMeanSquare();
+    return os;
 }
 
 std::ostream& operator<<(std::ostream& os, std::vector<ankerl::nanobench::BigO> const& bigOs) {
@@ -5525,4 +5568,8 @@ std::ostream& operator<<(std::ostream& os, std::vector<ankerl::nanobench::BigO> 
 } // namespace ankerl
 
 #endif // ANKERL_NANOBENCH_IMPLEMENT
+
+#if ANKERL_NANOBENCH(LIFETIME_SAFETY)
+#    pragma clang diagnostic pop
+#endif
 #endif // ANKERL_NANOBENCH_H_INCLUDED
