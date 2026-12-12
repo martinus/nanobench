@@ -105,15 +105,22 @@
 //                                   by-value setup lambda, which is copied in; marked, it would warn
 //                                   on `auto runner = bench.setup(f);` for nothing
 // Only the second is narrowed to where it fires, because everywhere else its suggestions are right.
+// Each is tested on its own, since a clang could ship one without the other.
 #if defined(__clang__) && defined(__has_warning)
-#    if __has_warning("-Wlifetime-safety-invalidation") && __has_warning("-Wlifetime-safety-intra-tu-constructor-suggestions")
-#        define ANKERL_NANOBENCH_PRIVATE_LIFETIME_SAFETY() 1
+#    if __has_warning("-Wlifetime-safety-invalidation")
+#        define ANKERL_NANOBENCH_PRIVATE_HAS_LIFETIME_INVALIDATION() 1
+#    endif
+#    if __has_warning("-Wlifetime-safety-intra-tu-constructor-suggestions")
+#        define ANKERL_NANOBENCH_PRIVATE_HAS_LIFETIME_CTOR_SUGGESTIONS() 1
 #    endif
 #endif
-#if !defined(ANKERL_NANOBENCH_PRIVATE_LIFETIME_SAFETY)
-#    define ANKERL_NANOBENCH_PRIVATE_LIFETIME_SAFETY() 0
+#if !defined(ANKERL_NANOBENCH_PRIVATE_HAS_LIFETIME_INVALIDATION)
+#    define ANKERL_NANOBENCH_PRIVATE_HAS_LIFETIME_INVALIDATION() 0
 #endif
-#if ANKERL_NANOBENCH(LIFETIME_SAFETY)
+#if !defined(ANKERL_NANOBENCH_PRIVATE_HAS_LIFETIME_CTOR_SUGGESTIONS)
+#    define ANKERL_NANOBENCH_PRIVATE_HAS_LIFETIME_CTOR_SUGGESTIONS() 0
+#endif
+#if ANKERL_NANOBENCH(HAS_LIFETIME_INVALIDATION)
 #    pragma clang diagnostic push
 #    pragma clang diagnostic ignored "-Wlifetime-safety-invalidation"
 #endif
@@ -1137,7 +1144,7 @@ public:
      * you might want to increase epochs(). If you are more interested in *mean* runtime, you might want to increase
      * minEpochIterations() instead.
      *
-     * @param numEpochs Number of epochs.
+     * @param numEpochs Number of epochs. 0 is treated as 1.
      */
     Bench& epochs(size_t numEpochs) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) size_t epochs() const noexcept;
@@ -1183,7 +1190,7 @@ public:
 
     /**
      * @brief Upper limit on the rounds Bench::compare() runs when targetIntervalWidth() is set.
-     *        Default 1000.
+     *        Default 1000. Never fewer than the rounds an interval needs at all, so a value below that is raised to it.
      */
     Bench& maxEpochs(size_t numEpochs) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) size_t maxEpochs() const noexcept;
@@ -1864,14 +1871,14 @@ ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 template <typename SetupOp>
 class SetupRunner {
 public:
-#if ANKERL_NANOBENCH(LIFETIME_SAFETY)
+#if ANKERL_NANOBENCH(HAS_LIFETIME_CTOR_SUGGESTIONS)
 #    pragma clang diagnostic push
 #    pragma clang diagnostic ignored "-Wlifetime-safety-intra-tu-constructor-suggestions"
 #endif
     explicit SetupRunner(SetupOp setupOp, Bench& bench ANKERL_NANOBENCH(LIFETIMEBOUND))
         : mSetupOp(std::move(setupOp))
         , mBench(bench) {}
-#if ANKERL_NANOBENCH(LIFETIME_SAFETY)
+#if ANKERL_NANOBENCH(HAS_LIFETIME_CTOR_SUGGESTIONS)
 #    pragma clang diagnostic pop
 #endif
 
@@ -1915,6 +1922,14 @@ public:
         mBench.name(benchmarkName);
         return run(std::forward<Op>(op));
     }
+
+#if ANKERL_NANOBENCH(HAS_STRING_VIEW)
+    template <typename Op>
+    Bench& run(std::string_view benchmarkName, Op&& op) {
+        mBench.name(benchmarkName);
+        return run(std::forward<Op>(op));
+    }
+#endif
 
 private:
     SetupOp mSetupOp;
@@ -3701,9 +3716,9 @@ struct IterationLogic::Impl {
     // epoch includes one Clock::now() call, which costs about one clockResolution(), so a single call
     // to a 30ns op reads as 50ns. On a clock that ticks in 10ns steps every epoch then reads the same,
     // and err% shows a reassuring 0.0%. Below 100 resolutions that bias exceeds 1%. Automatic sizing
-    // aims at clockResolutionMultiple() resolutions - 1000 unless lowered - so with the defaults only
-    // an exact epochIterations() gets here: set by the user, or by setup(), which defaults to one call
-    // per epoch.
+    // aims at clockResolutionMultiple() resolutions - 1000 unless lowered - so with the defaults it is
+    // an exact epochIterations() that gets here: set by the user, or by setup(), which defaults to one
+    // call per epoch. Lowering clockResolutionMultiple() and minEpochTime() gets automatic sizing here too.
     //
     // An exact epochIterations() also ignores minEpochIterations(), so that is the knob to name then.
     ANKERL_NANOBENCH(NODISCARD) std::string instabilityNote(double rErrorMedian) const {
@@ -3714,16 +3729,16 @@ struct IterationLogic::Impl {
         char const* what = "Unstable";
         auto suggestedIters = u64(avgIters * 10);
 
+        // in seconds, like the median: per-iteration time times the iterations of an average epoch
         auto const threshold = d(clockResolution()) * 100.0;
-        // only an exact count can be too short with the defaults; see above
-        auto const epoch = hasExactNumIters() ? mResult.median(Result::Measure::elapsed) * d(mBench.epochIterations()) : threshold;
+        auto const epoch = mResult.median(Result::Measure::elapsed) * avgIters;
         if (epoch < threshold) {
             // Scaled to what automatic sizing would aim for, and never below the threshold itself, or a lowered
             // target could suggest fewer iterations than there are. An epoch that read as zero ticks counts as one
             // tick, so the ratio stays finite.
             what = "Too short for the clock";
-            auto const aim = (std::max)(d(mTargetRuntimePerEpoch), threshold);
-            suggestedIters = u64(d(mBench.epochIterations()) * aim / (std::max)(epoch, threshold / 100.0));
+            auto const aim = (std::max)(std::chrono::duration<double>(mTargetRuntimePerEpoch).count(), threshold);
+            suggestedIters = u64(avgIters * aim / (std::max)(epoch, threshold / 100.0));
         } else if (rErrorMedian < 0.05) {
             return {};
         }
@@ -3829,12 +3844,11 @@ size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double tar
         auto const wanted = static_cast<double>(pilotRounds) * factor;
         auto const capped = wanted > static_cast<double>(maxRounds) ? static_cast<double>(maxRounds) : wanted;
         rounds = static_cast<size_t>(capped);
-        if (rounds < pilotRounds) {
-            rounds = pilotRounds;
-        }
     }
-    if (rounds > maxRounds) {
-        rounds = maxRounds;
+    // maxRounds caps the extra rounds only. The pilot's count is the least that admits an interval at the
+    // corrected confidence, so going below it would report a degenerate [1.00 .. 1.00] instead of a width.
+    if (rounds < pilotRounds) {
+        rounds = pilotRounds;
     }
     // whole blocks, so every alternative is measured the same number of times
     if (0U != numOps && 0U != rounds % numOps) {
@@ -5292,7 +5306,9 @@ Bench& Bench::clearContext() {
 
 // Number of epochs to evaluate. The reported result will be the median of evaluation of each epoch.
 Bench& Bench::epochs(size_t numEpochs) noexcept {
-    mConfig.mNumEpochs = numEpochs;
+    // A run ends when its result count *equals* epochs(), and the first measurement already makes it 1,
+    // so zero would never end at all - with an exact epochIterations(), or under setup(), it hung.
+    mConfig.mNumEpochs = (numEpochs == 0) ? 1 : numEpochs;
     return *this;
 }
 size_t Bench::epochs() const noexcept {
@@ -5569,7 +5585,7 @@ std::ostream& operator<<(std::ostream& os, std::vector<ankerl::nanobench::BigO> 
 
 #endif // ANKERL_NANOBENCH_IMPLEMENT
 
-#if ANKERL_NANOBENCH(LIFETIME_SAFETY)
+#if ANKERL_NANOBENCH(HAS_LIFETIME_INVALIDATION)
 #    pragma clang diagnostic pop
 #endif
 #endif // ANKERL_NANOBENCH_H_INCLUDED

@@ -128,6 +128,28 @@ TEST_CASE("unit_bench_config_min_epoch_iterations_is_never_zero") {
 }
 
 // NOLINTNEXTLINE
+TEST_CASE("unit_bench_config_zero_epochs_still_ends") {
+    // A run ends when its result count equals epochs(), and the first
+    // measurement already makes that 1 - so epochs(0) used to spin forever
+    // wherever a measurement was recorded straight away: with an exact
+    // epochIterations(), and so under every setup(). The setter clamps.
+    ankerl::nanobench::Bench bench;
+    bench.epochs(0);
+    CHECK(bench.epochs() == 1U);
+
+    bench.output(nullptr).performanceCounters(false);
+    int calls = 0;
+    bench.epochs(0).epochIterations(3).run("exact", [&] {
+        ++calls;
+    });
+    CHECK(calls == 3);
+    REQUIRE(bench.results().size() == 1);
+
+    bench.epochs(0).epochIterations(0).setup([] {}).run("setup", [] {});
+    CHECK(bench.results().size() == 2);
+}
+
+// NOLINTNEXTLINE
 TEST_CASE("unit_bench_config_context_variables") {
     ankerl::nanobench::Bench bench = quiet();
 

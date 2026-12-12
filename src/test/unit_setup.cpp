@@ -257,6 +257,35 @@ TEST_CASE("unit_too_short_suggestion_exceeds_the_current_count") {
                       "Increase `epochIterations` to e.g. ") >= 2);
 }
 
+// Automatic sizing aims at clockResolutionMultiple() resolutions, so lowering
+// it - and minEpochTime(), which would otherwise hold the epoch at 1ms - gives
+// epochs as short as any exact count can. They carry the same Clock::now()
+// bias, and used to go unmarked because only an exact count was checked. With
+// no exact count, minEpochIterations() is the setting to name. NOLINTNEXTLINE
+TEST_CASE("unit_too_short_is_found_under_automatic_sizing") {
+    if (!warningsEnabled()) {
+        MESSAGE("NANOBENCH_SUPPRESS_WARNINGS is set, skipping");
+        return;
+    }
+    std::ostringstream out;
+    ankerl::nanobench::Bench bench;
+    bench.output(&out)
+        .title("automatic sizing, lowered target")
+        .epochs(5)
+        .clockResolutionMultiple(1)
+        .minEpochTime(std::chrono::nanoseconds(0))
+        .performanceCounters(false);
+    int x = 0;
+    bench.run("automatic", [&] {
+        ankerl::nanobench::doNotOptimizeAway(++x);
+    });
+
+    INFO(out.str());
+    auto const row = rowOf(out.str(), "automatic");
+    CHECK(row.find("Too short for the clock") != std::string::npos);
+    CHECK(numberAfter(row, "Increase `minEpochIterations` to e.g. ") >= 2);
+}
+
 // An exact epochIterations() ignores minEpochIterations(), so advice to raise
 // the latter would change nothing. setup() makes the count exact. Epochs
 // alternate between 1ms and 5ms of busy waiting, which makes the spread

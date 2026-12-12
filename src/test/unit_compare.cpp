@@ -1327,6 +1327,14 @@ TEST_CASE("unit_compare_rounds_for_target_width") {
     CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 100) == 102);
     CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 100) % 3 == 0);
 
+    // But it caps the extra rounds only. The pilot's count is the least that
+    // admits an interval at all, and a cap below it used to cut the run to
+    // the cap - six rounds at three comparisons have no interval, so every row
+    // read [1.00 .. 1.00] - or to nothing at maxEpochs(0).
+    CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 5) == 12);
+    CHECK(nb::roundsForTargetWidth(12, 0.1, 0.2, 2, 5) == 12);
+    CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 2, 0) == 12);
+
     // Every alternative is measured the same number of times, so a count that
     // is not a whole number of blocks is rounded up to one.
     CHECK(nb::roundsForTargetWidth(10, 0.3, 0.2, 4, 1000) % 4 == 0);
