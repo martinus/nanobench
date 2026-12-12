@@ -2558,43 +2558,19 @@ static bool generateCompareTag(Node const& n, CompareResult const& cmp, size_t i
     return true;
 }
 
-static void generateCompareEntry(std::vector<Node> const& nodes, size_t idx, CompareResult const& cmp, std::ostream& out) {
-    auto const& r = cmp[idx].result;
-    for (auto const& n : nodes) {
-        if (!generateFirstLast(n, idx, cmp.size(), out)) {
-            ANKERL_NANOBENCH_LOG("n.type=" << static_cast<int>(n.type));
-            switch (n.type) {
-            case Node::Type::content:
-                writeTo(n, out);
-                break;
-
-            case Node::Type::inverted_section:
-                ANKERL_NANOBENCH_THROW(std::runtime_error("got a inverted section inside alternative"));
-
-            case Node::Type::section:
-                if (n == "measurement") {
-                    for (size_t i = 0; i < r.size(); ++i) {
-                        generateResultMeasurement(n.children, i, r, out);
-                    }
-                } else {
-                    ANKERL_NANOBENCH_THROW(std::runtime_error("got a section inside alternative"));
-                }
-                break;
-
-            case Node::Type::tag:
-                if (!generateCompareTag(n, cmp, idx, out)) {
-                    generateResultTag(n, r, out);
-                }
-                break;
-            }
-        }
+// A {{#measurement}} section: its children once per epoch.
+static void generateMeasurements(std::vector<Node> const& nodes, Result const& r, std::ostream& out) {
+    for (size_t i = 0; i < r.size(); ++i) {
+        generateResultMeasurement(nodes, i, r, out);
     }
 }
 
-static void generateResult(std::vector<Node> const& nodes, size_t idx, std::vector<Result> const& results, std::ostream& out) {
-    auto const& r = results[idx];
+// One entry of a {{#result}} or {{#alternative}} section, of `size` in all. An alternative passes its
+// comparison, whose tags are tried before the result's; `where` names the section in error messages.
+static void generateEntry(std::vector<Node> const& nodes, size_t idx, size_t size, Result const& r, CompareResult const* cmp,
+                          std::string const& where, std::ostream& out) {
     for (auto const& n : nodes) {
-        if (!generateFirstLast(n, idx, results.size(), out)) {
+        if (!generateFirstLast(n, idx, size, out)) {
             ANKERL_NANOBENCH_LOG("n.type=" << static_cast<int>(n.type));
             switch (n.type) {
             case Node::Type::content:
@@ -2602,20 +2578,20 @@ static void generateResult(std::vector<Node> const& nodes, size_t idx, std::vect
                 break;
 
             case Node::Type::inverted_section:
-                ANKERL_NANOBENCH_THROW(std::runtime_error("got a inverted section inside result"));
+                ANKERL_NANOBENCH_THROW(std::runtime_error("got a inverted section inside " + where));
 
             case Node::Type::section:
                 if (n == "measurement") {
-                    for (size_t i = 0; i < r.size(); ++i) {
-                        generateResultMeasurement(n.children, i, r, out);
-                    }
+                    generateMeasurements(n.children, r, out);
                 } else {
-                    ANKERL_NANOBENCH_THROW(std::runtime_error("got a section inside result"));
+                    ANKERL_NANOBENCH_THROW(std::runtime_error("got a section inside " + where));
                 }
                 break;
 
             case Node::Type::tag:
-                generateResultTag(n, r, out);
+                if (nullptr == cmp || !generateCompareTag(n, *cmp, idx, out)) {
+                    generateResultTag(n, r, out);
+                }
                 break;
             }
         }
@@ -2760,9 +2736,8 @@ void render(char const* mustacheTemplate, std::vector<Result> const& results, st
 
         case templates::Node::Type::section:
             if (n == "result") {
-                const size_t nbResults = results.size();
-                for (size_t i = 0; i < nbResults; ++i) {
-                    generateResult(n.children, i, results, out);
+                for (size_t i = 0; i < results.size(); ++i) {
+                    templates::generateEntry(n.children, i, results.size(), results[i], nullptr, "result", out);
                 }
             } else if (n == "measurement") {
                 if (results.size() != 1) {
@@ -2771,10 +2746,7 @@ void render(char const* mustacheTemplate, std::vector<Result> const& results, st
                         detail::fmt::to_s(results.size())));
                 }
                 // when we only have a single result, we can immediately go into its measurement.
-                auto const& r = results.front();
-                for (size_t i = 0; i < r.size(); ++i) {
-                    generateResultMeasurement(n.children, i, r, out);
-                }
+                templates::generateMeasurements(n.children, results.front(), out);
             } else {
                 ANKERL_NANOBENCH_THROW(std::runtime_error("render: unknown section '" + templates::text(n) + "'"));
             }
@@ -2814,7 +2786,7 @@ void render(char const* mustacheTemplate, CompareResult const& cmp, std::ostream
         case templates::Node::Type::section:
             if (n == "alternative") {
                 for (size_t i = 0; i < cmp.size(); ++i) {
-                    templates::generateCompareEntry(n.children, i, cmp, out);
+                    templates::generateEntry(n.children, i, cmp.size(), cmp[i].result, &cmp, "alternative", out);
                 }
             } else {
                 ANKERL_NANOBENCH_THROW(std::runtime_error("render: unknown section '" + templates::text(n) + "'"));
@@ -3555,6 +3527,14 @@ struct IterationLogic::Impl {
         }
     }
 
+    // Keeps an epoch's measurement and sizes the next epoch from everything measured so far.
+    void recordEpoch(std::chrono::nanoseconds elapsed, PerformanceCounters const& pc) {
+        mTotalElapsed += elapsed;
+        mTotalNumIters += mNumIters;
+        mResult.add(elapsed, mNumIters, pc);
+        mNumIters = calcNextNumIters(mTotalElapsed, mTotalNumIters);
+    }
+
     void add(std::chrono::nanoseconds elapsed, PerformanceCounters const& pc) noexcept {
 #    if defined(ANKERL_NANOBENCH_LOG_ENABLED)
         auto oldIters = mNumIters;
@@ -3579,10 +3559,7 @@ struct IterationLogic::Impl {
             if (isCloseEnoughForMeasurements(elapsed)) {
                 // if we are close enough, add measurement and switch to always measuring
                 mState = State::measuring;
-                mTotalElapsed += elapsed;
-                mTotalNumIters += mNumIters;
-                mResult.add(elapsed, mNumIters, pc);
-                mNumIters = calcNextNumIters(mTotalElapsed, mTotalNumIters);
+                recordEpoch(elapsed, pc);
             } else {
                 upscale(elapsed);
             }
@@ -3591,10 +3568,7 @@ struct IterationLogic::Impl {
         case State::measuring:
             // just add measurements - no questions asked. Even when runtime is low. But we can't ignore
             // that fluctuation, or else we would bias the result
-            mTotalElapsed += elapsed;
-            mTotalNumIters += mNumIters;
-            mResult.add(elapsed, mNumIters, pc);
-            mNumIters = calcNextNumIters(mTotalElapsed, mTotalNumIters);
+            recordEpoch(elapsed, pc);
             break;
 
         case State::endless:
@@ -3622,6 +3596,7 @@ struct IterationLogic::Impl {
 
         // prepare column data ///////
         std::vector<fmt::MarkDownColumn> columns;
+        auto const rMedian = mResult.median(Result::Measure::elapsed);
 
         if (mBench.relative()) {
             double relativePercent = 100.0;
@@ -3630,7 +3605,6 @@ struct IterationLogic::Impl {
                 // give a skewed percentage as soon as the baseline was run with a different batch size.
                 // See https://github.com/martinus/nanobench/issues/131
                 // This is (baseline / baselineBatch) / (rMedian / batch) as a single fraction, so one guard does.
-                auto const rMedian = mResult.median(Result::Measure::elapsed);
                 auto const& baseline = mBench.results().front();
                 auto const num = baseline.median(Result::Measure::elapsed) * mBench.batch();
                 auto const den = rMedian * baseline.config().mBatch;
@@ -3679,7 +3653,7 @@ struct IterationLogic::Impl {
             os << col.value();
         }
         os << "| ";
-        auto const note = instabilityNote(rErrorMedian);
+        auto const note = instabilityNote(rMedian, rErrorMedian);
         if (!note.empty()) {
             os << ":wavy_dash: ";
         }
@@ -3697,7 +3671,7 @@ struct IterationLogic::Impl {
     // call per epoch. Lowering clockResolutionMultiple() and minEpochTime() gets automatic sizing here too.
     //
     // An exact epochIterations() also ignores minEpochIterations(), so that is the knob to name then.
-    ANKERL_NANOBENCH(NODISCARD) std::string instabilityNote(double rErrorMedian) const {
+    ANKERL_NANOBENCH(NODISCARD) std::string instabilityNote(double rMedian, double rErrorMedian) const {
         if (!isWarningsEnabled()) {
             return {};
         }
@@ -3707,7 +3681,7 @@ struct IterationLogic::Impl {
 
         // in seconds, like the median: per-iteration time times the iterations of an average epoch
         auto const threshold = d(clockResolution()) * 100.0;
-        auto const epoch = mResult.median(Result::Measure::elapsed) * avgIters;
+        auto const epoch = rMedian * avgIters;
         if (epoch < threshold) {
             // Scaled to what automatic sizing would aim for, and never below the threshold itself, or a lowered
             // target could suggest fewer iterations than there are. An epoch that read as zero ticks counts as one
@@ -4858,14 +4832,6 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
     // One count for every alternative - see compareIterations() for why that matters so much.
     auto const iters = compareIterations(ops);
 
-    std::vector<Result> results;
-    results.reserve(numOps);
-    for (auto const& name : names) {
-        Config entryConfig = mConfig;
-        entryConfig.mBenchmarkName = name;
-        results.emplace_back(std::move(entryConfig));
-    }
-
     // Every alternative besides the baseline is one more chance to be wrong, so the intervals are
     // widened to keep the whole table at 95% rather than each row separately.
     auto const confidence = detail::bonferroniConfidence(numOps - 1U);
@@ -4882,8 +4848,16 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
         numRounds += numOps;
     }
 
-    // Rounds, into whichever results are handed in. A stage is one call.
-    auto runRounds = [&](size_t rounds, std::vector<Result>& into) {
+    // Rounds, into fresh results, one per alternative. A stage is one call.
+    auto runRounds = [&](size_t rounds) {
+        std::vector<Result> into;
+        into.reserve(numOps);
+        for (auto const& name : names) {
+            Config entryConfig = mConfig;
+            entryConfig.mBenchmarkName = name;
+            into.emplace_back(std::move(entryConfig));
+        }
+
         Rng orderRng;
         std::vector<uint32_t> order(numOps);
         for (size_t i = 0; i < numOps; ++i) {
@@ -4903,6 +4877,7 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
                 compareEpoch(ops[which], iters, into[which]);
             }
         }
+        return into;
     };
 
     if (targetIntervalWidth() > 0.0) {
@@ -4910,14 +4885,7 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
         // then dropped: choosing the count from the same data that the interval is computed from is
         // the optional-stopping mistake, and it makes an interval that covers less often than it
         // claims. See targetIntervalWidth() for the argument.
-        std::vector<Result> pilot;
-        pilot.reserve(numOps);
-        for (auto const& name : names) {
-            Config pilotConfig = mConfig;
-            pilotConfig.mBenchmarkName = name;
-            pilot.emplace_back(std::move(pilotConfig));
-        }
-        runRounds(numRounds, pilot);
+        auto const pilot = runRounds(numRounds);
 
         // The widest interval over the alternatives, so that every row reaches the target, not just
         // the luckiest one.
@@ -4933,7 +4901,7 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
         numRounds = detail::roundsForTargetWidth(numRounds, widest, targetIntervalWidth(), numOps, maxEpochs());
     }
 
-    runRounds(numRounds, results);
+    auto results = runRounds(numRounds);
 
     std::vector<CompareResult::Entry> entries;
     entries.reserve(numOps);
@@ -4973,9 +4941,7 @@ std::vector<double> const& Result::measurements(Measure m) const {
 }
 
 double Result::median(Measure m) const {
-    // create a copy so we can sort
-    auto data = measurements(m);
-    return calcMedian(data);
+    return detail::medianOf(measurements(m));
 }
 
 double Result::average(Measure m) const {
