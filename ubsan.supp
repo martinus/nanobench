@@ -6,3 +6,6 @@ shift-base:random.tcc
 shift-exponent:random.tcc
 unsigned-integer-overflow:random.h
 unsigned-integer-overflow:example_random_number_generators.cpp
+# libstdc++ 15+ counts down an unsigned size in __do_uninit_fill_n and lets it wrap past zero on
+# the way out, which is defined behaviour; -fsanitize=integer (clang only) reports it anyway.
+unsigned-integer-overflow:stl_uninitialized.h
