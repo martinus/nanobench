@@ -58,9 +58,6 @@
 #else
 #    define ANKERL_NANOBENCH_PRIVATE_CXX() __cplusplus
 #endif
-#define ANKERL_NANOBENCH_PRIVATE_CXX98() 199711L
-#define ANKERL_NANOBENCH_PRIVATE_CXX11() 201103L
-#define ANKERL_NANOBENCH_PRIVATE_CXX14() 201402L
 #define ANKERL_NANOBENCH_PRIVATE_CXX17() 201703L
 
 #if ANKERL_NANOBENCH(CXX) >= ANKERL_NANOBENCH(CXX17)
@@ -505,10 +502,6 @@ char const* json() noexcept;
 
 namespace detail {
 
-template <typename T>
-struct PerfCountSet;
-
-class IterationLogic;
 class PerformanceCounters;
 
 #if ANKERL_NANOBENCH(PERF_COUNTERS)
@@ -1883,7 +1876,6 @@ public:
 #endif
 
     template <typename Op>
-    ANKERL_NANOBENCH_NO_SANITIZE("integer")
     Bench& run(Op&& op) {
         struct Guard {
             explicit Guard(Bench& bench ANKERL_NANOBENCH(LIFETIMEBOUND)) noexcept
@@ -1939,7 +1931,6 @@ ANKERL_NANOBENCH(IGNORE_PADDED_POP)
 } // namespace detail
 
 template <typename Op>
-ANKERL_NANOBENCH_NO_SANITIZE("integer")
 Bench& Bench::run(Op&& op) {
     auto setupOp = [] {};
     return runImpl(setupOp, std::forward<Op>(op), false);
@@ -2067,9 +2058,7 @@ void doNotOptimizeAway(T const& val) {
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 #    include <algorithm> // sort, reverse
-#    include <atomic>    // compare_exchange_strong in loop overhead
 #    include <cstdlib>   // getenv
-#    include <cstring>   // strstr, strncmp
 #    include <fstream>   // ifstream to parse proc files
 #    include <iomanip>   // setw, setprecision
 #    include <iostream>  // cout
@@ -2102,11 +2091,6 @@ namespace fmt {
 
 // groups the integer digits of an already formatted number in threes
 std::string addThousandsSeparators(std::string str, char sep);
-
-class StreamStateRestorer;
-class Number;
-class MarkDownColumn;
-class MarkDownCode;
 
 } // namespace fmt
 } // namespace detail
@@ -2423,7 +2407,6 @@ static bool generateConfigTag(Node const& n, Config const& config, std::ostream&
            writeTag(n, "relative", config.mIsRelative, out);
 }
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 // `elapsed` is seconds, which is rarely the unit anyone wants in a report, and the template language
 // has no arithmetic to fix that afterwards (issue #107). So a time measure may carry a unit suffix -
 // `elapsedms`, `elapsedus`, `elapsedns` - and this resolves it to the measure plus the factor to
@@ -2487,11 +2470,7 @@ static std::ostream& generateResultTag(Node const& n, Result const& r, std::ostr
     if (generateConfigTag(n, r.config(), out)) {
         return out;
     }
-    // match e.g. "median(elapsed)"
-    // g++ 4.8 doesn't implement std::regex :(
-    // static std::regex const regOpArg1("^([a-zA-Z]+)\\(([a-zA-Z]*)\\)$");
-    // std::cmatch matchResult;
-    // if (std::regex_match(n.begin, n.end, matchResult, regOpArg1)) {
+    // match e.g. "median(elapsed)" or "sumProduct(elapsed, iterations)"
     std::vector<std::string> matchResult;
     if (matchCmdArgs(text(n), matchResult)) {
         if (matchResult.size() == 2) {
@@ -2521,9 +2500,6 @@ static std::ostream& generateResultTag(Node const& n, Result const& r, std::ostr
             }
         }
     }
-
-    // match e.g. "sumProduct(elapsed, iterations)"
-    // static std::regex const regOpArg2("^([a-zA-Z]+)\\(([a-zA-Z]*)\\s*,\\s+([a-zA-Z]*)\\)$");
 
     // nothing matches :(
     ANKERL_NANOBENCH_THROW(std::runtime_error("command '" + text(n) + "' not understood"));
@@ -3839,10 +3815,10 @@ size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double tar
     auto rounds = pilotRounds;
     if (targetWidth > 0.0 && observedWidth > targetWidth) {
         auto const factor = (observedWidth / targetWidth) * (observedWidth / targetWidth);
-        // d() is only defined further down; this stays in double throughout and clamps before the
-        // cast back, so a pilot that measured almost nothing cannot overflow the count.
-        auto const wanted = static_cast<double>(pilotRounds) * factor;
-        auto const capped = wanted > static_cast<double>(maxRounds) ? static_cast<double>(maxRounds) : wanted;
+        // stays in double throughout and clamps before the cast back, so a pilot that measured almost
+        // nothing cannot overflow the count
+        auto const wanted = d(pilotRounds) * factor;
+        auto const capped = wanted > d(maxRounds) ? d(maxRounds) : wanted;
         rounds = static_cast<size_t>(capped);
     }
     // maxRounds caps the extra rounds only. The pilot's count is the least that admits an interval at the
@@ -3911,14 +3887,13 @@ ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 class LinuxPerformanceCounters {
 public:
     struct Target {
-        Target(uint64_t* targetValue_ ANKERL_NANOBENCH(LIFETIMEBOUND), bool correctMeasuringOverhead_, bool correctLoopOverhead_)
+        // The measuring overhead is always subtracted; the loop's own overhead only where the loop adds to the count.
+        Target(uint64_t* targetValue_ ANKERL_NANOBENCH(LIFETIMEBOUND), bool correctLoopOverhead_)
             : targetValue(targetValue_)
-            , correctMeasuringOverhead(correctMeasuringOverhead_)
             , correctLoopOverhead(correctLoopOverhead_) {}
 
-        uint64_t* targetValue{};         // NOLINT(misc-non-private-member-variables-in-classes)
-        bool correctMeasuringOverhead{}; // NOLINT(misc-non-private-member-variables-in-classes)
-        bool correctLoopOverhead{};      // NOLINT(misc-non-private-member-variables-in-classes)
+        uint64_t* targetValue{};    // NOLINT(misc-non-private-member-variables-in-classes)
+        bool correctLoopOverhead{}; // NOLINT(misc-non-private-member-variables-in-classes)
     };
 
     LinuxPerformanceCounters() = default;
@@ -4101,10 +4076,7 @@ bool LinuxPerformanceCounters::monitor(perf_hw_id hwId, LinuxPerformanceCounters
     return monitor(PERF_TYPE_HARDWARE, hwId, target);
 }
 
-// overflow is ok, it's checked
-ANKERL_NANOBENCH_NO_SANITIZE("integer", "undefined")
 void LinuxPerformanceCounters::updateResults(uint64_t numIters) {
-    // clear old data
     for (auto& id_value : mIdToTarget) {
         *id_value.second.targetValue = UINT64_C(0);
     }
@@ -4121,8 +4093,8 @@ void LinuxPerformanceCounters::updateResults(uint64_t numIters) {
         auto it = mIdToTarget.find(id);
         if (it != mIdToTarget.end()) {
             auto& tgt = it->second;
-            // a correction the target did not ask for is applied as a correction of zero
-            *tgt.targetValue = correctOverhead(mCounters[idx], tgt.correctMeasuringOverhead ? mCalibratedOverhead[idx] : UINT64_C(0),
+            // a loop correction the target did not ask for is applied as a correction of zero
+            *tgt.targetValue = correctOverhead(mCounters[idx], mCalibratedOverhead[idx],
                                                tgt.correctLoopOverhead ? mLoopOverhead[idx] : UINT64_C(0), numIters);
         }
     }
@@ -4187,20 +4159,20 @@ PerformanceCounters::PerformanceCounters()
     , mHas() {
 
     // HW events
-    mHas.cpuCycles = mPc->monitor(PERF_COUNT_HW_REF_CPU_CYCLES, LinuxPerformanceCounters::Target(&mVal.cpuCycles, true, false));
+    mHas.cpuCycles = mPc->monitor(PERF_COUNT_HW_REF_CPU_CYCLES, LinuxPerformanceCounters::Target(&mVal.cpuCycles, false));
     if (!mHas.cpuCycles) {
         // Fallback to cycles counter, reference cycles not available in many systems.
-        mHas.cpuCycles = mPc->monitor(PERF_COUNT_HW_CPU_CYCLES, LinuxPerformanceCounters::Target(&mVal.cpuCycles, true, false));
+        mHas.cpuCycles = mPc->monitor(PERF_COUNT_HW_CPU_CYCLES, LinuxPerformanceCounters::Target(&mVal.cpuCycles, false));
     }
-    mHas.instructions = mPc->monitor(PERF_COUNT_HW_INSTRUCTIONS, LinuxPerformanceCounters::Target(&mVal.instructions, true, true));
+    mHas.instructions = mPc->monitor(PERF_COUNT_HW_INSTRUCTIONS, LinuxPerformanceCounters::Target(&mVal.instructions, true));
     mHas.branchInstructions =
-        mPc->monitor(PERF_COUNT_HW_BRANCH_INSTRUCTIONS, LinuxPerformanceCounters::Target(&mVal.branchInstructions, true, false));
-    mHas.branchMisses = mPc->monitor(PERF_COUNT_HW_BRANCH_MISSES, LinuxPerformanceCounters::Target(&mVal.branchMisses, true, false));
+        mPc->monitor(PERF_COUNT_HW_BRANCH_INSTRUCTIONS, LinuxPerformanceCounters::Target(&mVal.branchInstructions, false));
+    mHas.branchMisses = mPc->monitor(PERF_COUNT_HW_BRANCH_MISSES, LinuxPerformanceCounters::Target(&mVal.branchMisses, false));
 
     // SW events
-    mHas.pageFaults = mPc->monitor(PERF_COUNT_SW_PAGE_FAULTS, LinuxPerformanceCounters::Target(&mVal.pageFaults, true, false));
+    mHas.pageFaults = mPc->monitor(PERF_COUNT_SW_PAGE_FAULTS, LinuxPerformanceCounters::Target(&mVal.pageFaults, false));
     mHas.contextSwitches =
-        mPc->monitor(PERF_COUNT_SW_CONTEXT_SWITCHES, LinuxPerformanceCounters::Target(&mVal.contextSwitches, true, false));
+        mPc->monitor(PERF_COUNT_SW_CONTEXT_SWITCHES, LinuxPerformanceCounters::Target(&mVal.contextSwitches, false));
 
     mPc->calibrate([] {
         auto before = ankerl::nanobench::Clock::now();
@@ -4688,12 +4660,12 @@ static void writeCompareTable(std::ostream& os, CompareResult const& compareResu
     }
 }
 
-// Two alternatives read better as a sentence than as a row to look up.
-// One spelling of the interval, so the table and the two summary shapes cannot drift apart.
+// One spelling of the interval for both summary shapes. The table writes its own, as percentages.
 static void writeCompareInterval(std::ostream& os, double low, double high) {
     os << "95% CI [" << detail::fmt::Number(1, 2, low) << " .. " << detail::fmt::Number(1, 2, high) << "]";
 }
 
+// Two alternatives read better as a sentence than as a row to look up.
 static void writeComparePair(std::ostream& os, CompareResult const& compareResult) {
     auto const baseline = detail::fmt::MarkDownCode(compareResult[0].name);
     auto const& entry = compareResult[1];
