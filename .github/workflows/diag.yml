@@ -1,0 +1,36 @@
+name: diag two-fold
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.leg.name }} #${{ matrix.rep }}
+    runs-on: ${{ matrix.leg.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3]
+        leg:
+          - { name: clang, os: ubuntu-latest, cxx: clang++, apt: '', flags: '' }
+          - { name: clang-32bit, os: ubuntu-latest, cxx: clang++, apt: g++-multilib, flags: -m32 }
+          - { name: clang-libcxx, os: ubuntu-latest, cxx: clang++, apt: libc++-dev libc++abi-dev, flags: -stdlib=libc++ }
+          - { name: clang-14, os: ubuntu-22.04, cxx: clang++-14, apt: clang-14, flags: '' }
+          - { name: gcc, os: ubuntu-latest, cxx: g++, apt: '', flags: '' }
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.leg.apt != ''
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ${{ matrix.leg.apt }}
+      - run: lscpu | grep -E 'Model name|Thread|Core|Socket|Hypervisor'; nproc
+      - name: standalone probe
+        run: |
+          ${{ matrix.leg.cxx }} -O3 -DNDEBUG -std=c++17 ${{ matrix.leg.flags }} -Isrc/include diag/twofold.cpp -o tf
+          ./tf 300 > tf.log; grep -E "^SUMMARY" tf.log; grep -c FAIL tf.log || true; grep -A2 FAIL tf.log | head -60
+      - name: the real test, alone and in the suite
+        run: |
+          CXX=${{ matrix.leg.cxx }} cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNB_cxx_standard=17 "-DCMAKE_CXX_FLAGS=${{ matrix.leg.flags }}" "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.leg.flags }}" > /dev/null
+          cmake --build build --parallel 4 > /dev/null
+          alone=0; for i in $(seq 100); do ./build/nb -tc=unit_compare_resolves_a_two_fold_difference > one.log 2>&1 || { alone=$((alone+1)); grep logged: one.log | head -1; }; done
+          echo "ALONE fails $alone/100"
+          suite=0; for i in $(seq 5); do ./build/nb > all.log 2>&1 || { suite=$((suite+1)); grep -E "TEST CASE|logged:" all.log | head -4; }; done
+          echo "SUITE fails $suite/5"
