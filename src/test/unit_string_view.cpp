@@ -65,6 +65,22 @@ TEST_CASE("unit_string_view_overloads_stay_unambiguous") {
     CHECK(bench.results().size() == 3);
 }
 
+// NOLINTNEXTLINE
+TEST_CASE("unit_string_view_setup_run") {
+    // setup().run() takes a name so that adding a setup does not mean
+    // rewriting the call - which has to hold for a string_view name too. It
+    // did not compile before: string_view does not convert to std::string.
+    std::string_view const asView = "setup from a string_view";
+
+    ankerl::nanobench::Bench bench;
+    bench.output(nullptr).epochs(1).performanceCounters(false);
+    bench.setup([] {}).run(asView, [] {});
+
+    REQUIRE(bench.results().size() == 1);
+    CHECK(bench.results().back().config().mBenchmarkName ==
+          "setup from a string_view");
+}
+
 #else
 
 // NOLINTNEXTLINE
