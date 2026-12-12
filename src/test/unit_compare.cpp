@@ -1195,21 +1195,33 @@ TEST_CASE("unit_compare_resolves_a_two_fold_difference") {
     // (fixed + 2) is nowhere near double.
     //
     // So the work is amortized instead: 20 steps against 40. The fixed cost is
-    // divided by twenty, the ratio is a genuine 2x on any platform, and what is
-    // being tested is the statistics rather than the platform's ability to time
-    // a single multiply.
+    // divided by twenty, and what is being tested is the statistics rather
+    // than the platform's ability to time a single multiply.
+    //
+    // The counts are read through a volatile, so that both sides compile to
+    // the very same loop. With the counts as constants clang -O3 unrolled the
+    // twenty steps completely and kept the forty as a loop, and two different
+    // pieces of machine code are not a 2x difference either: idle both ran
+    // ~1ns a step, but with a busy hyperthread sibling the unrolled one took
+    // 55ns a call against the loop's 42ns. A comparison then reported twenty
+    // steps as 1.3x *faster* than forty, with a tight interval, on every
+    // overloaded run and on shared CI runners now and then.
+    int volatile twenty = 20;
+    int volatile forty = 40;
     Work a;
     Work b;
     auto const result = quiet(52).compare(
         "twenty steps",
         [&] {
-            for (int i = 0; i < 20; ++i) {
+            int const n = twenty;
+            for (int i = 0; i < n; ++i) {
                 a.step();
             }
         },
         "forty steps",
         [&] {
-            for (int i = 0; i < 40; ++i) {
+            int const n = forty;
+            for (int i = 0; i < n; ++i) {
                 b.step();
             }
         });
@@ -1222,11 +1234,13 @@ TEST_CASE("unit_compare_resolves_a_two_fold_difference") {
     CHECK(result.isSignificant(1));
     CHECK(result[1].relativeHigh < 1.0);
 
-    // and it is the difference that is really there. Loose on purpose - the
-    // point is that a 2x difference reads as roughly 2x rather than as noise,
-    // not that any leg reproduces 0.5 exactly.
-    CHECK(result[1].relative < 0.8);
-    CHECK(result[1].relative > 0.25);
+    // and it is the difference that is really there. With the same loop on
+    // both sides it measured 0.491 to 0.500, idle or overloaded, gcc or clang.
+    // The bounds leave room for a noisy leg, and still reject a ratio reported
+    // as its square root (0.71) or its square (0.25) - a bound of 0.8 let the
+    // square root pass.
+    CHECK(result[1].relative < 0.65);
+    CHECK(result[1].relative > 0.35);
 }
 
 // NOLINTNEXTLINE
