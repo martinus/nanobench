@@ -124,8 +124,7 @@ TEST_CASE("unit_bench_config_min_epoch_iterations_is_never_zero") {
     auto config = bench.config();
     config.mMinEpochIterations = 0;
     bench.config(config);
-    CHECK(bench.minEpochIterations() ==
-          UINT64_C(0)); // TODO: Run at least one iteration.
+    CHECK(bench.minEpochIterations() == UINT64_C(1));
 
     // epochIterations is a different setting: 0 there means "no exact count
     // requested", so it is kept as it is
