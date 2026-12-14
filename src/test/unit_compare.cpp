@@ -288,11 +288,22 @@ TEST_CASE("unit_compare_median_interval") {
     CHECK(flat.first == doctest::Approx(5.0));
     CHECK(flat.second == doctest::Approx(5.0));
 
-    // too few observations to say anything at this confidence
-    auto const tooFew = nb::medianInterval({1.0, 2.0, 3.0}, 0.95);
-    CHECK(tooFew.first == doctest::Approx(0.0));
-    CHECK(tooFew.second == doctest::Approx(0.0));
-    CHECK(nb::medianInterval({}, 0.95).first == doctest::Approx(0.0));
+    // One zero duration leaves only five usable pairs, too few for 95%.
+    auto const ratios =
+        nb::pairedLogRatios({2, 2, 2, 2, 2, 0}, {1, 1, 1, 1, 1, 1});
+    REQUIRE(ratios.size() == 5U);
+    CHECK(std::exp(nb::medianOf(ratios)) == doctest::Approx(2.0));
+    // No interval means an unbounded one: a ratio anywhere in [0, infinity].
+    auto unbounded = [](std::pair<double, double> const& interval) {
+        return std::isinf(interval.first) && interval.first < 0.0 &&
+               std::isinf(interval.second) && interval.second > 0.0;
+    };
+    auto const tooFew = nb::medianInterval(ratios, 0.95);
+    CHECK(unbounded(tooFew));
+    CHECK(unbounded(nb::medianInterval({}, 0.95)));
+    auto const width = tooFew.second - tooFew.first;
+    CHECK(nb::roundsForTargetWidth(6, width, 0.1, 2, 20) == 20U);
+    CHECK(nb::roundsForTargetWidth(0, width, 0.1, 2, 20) == 0U);
 
     // the input is taken by value, so the caller's order is not disturbed
     std::vector<double> unsorted{3.0, 1.0, 2.0, 9.0, 5.0, 4.0, 8.0, 7.0};

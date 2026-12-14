@@ -654,6 +654,7 @@ ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
 class CompareResult {
 public:
     /// One alternative: its measurements, and how it compares to the baseline.
+    /// If too few pairs have positive timings for a confidence interval, the ratio bounds are zero and infinity.
     ANKERL_NANOBENCH(IGNORE_PADDED_PUSH)
     struct Entry {
         // noexcept because it only moves, and both std::string's and Result's move constructors are:
@@ -3800,7 +3801,7 @@ uint64_t correctBranchInstructions(uint64_t rawBranchInstructions, uint64_t numI
 
 size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double targetWidth, size_t numOps, size_t maxRounds) noexcept {
     auto rounds = pilotRounds;
-    if (targetWidth > 0.0 && observedWidth > targetWidth) {
+    if (pilotRounds > 0U && targetWidth > 0.0 && observedWidth > targetWidth) {
         auto const factor = (observedWidth / targetWidth) * (observedWidth / targetWidth);
         // Round the cap down before rounding the requested count up to a whole block.
         if (0U != numOps) {
@@ -4541,7 +4542,10 @@ size_t countTiedRounds(std::vector<double> const& logRatios) {
 std::pair<double, double> medianInterval(std::vector<double> values, double confidence) {
     auto const indices = medianIntervalIndices(values.size(), confidence);
     if (indices.first > indices.second) {
-        return {0.0, 0.0};
+        // No finite bounds. In log space this gives a ratio interval of [0, infinity] and asks
+        // for the full round budget if the pilot had too few usable pairs.
+        auto const infinity = std::numeric_limits<double>::infinity();
+        return {-infinity, infinity};
     }
     std::sort(values.begin(), values.end());
     return {values[indices.first], values[indices.second]};
