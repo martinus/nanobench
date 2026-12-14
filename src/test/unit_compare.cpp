@@ -638,6 +638,31 @@ TEST_CASE("unit_compare_result_carries_both_measurements") {
     CHECK(bench.results().empty());
 }
 
+// An op that changes the bench must not change the configuration the results
+// carry, whether warmup, the pilot or the second stage is the first to run it.
+// NOLINTNEXTLINE
+TEST_CASE("unit_compare_keeps_the_config_it_was_called_with") {
+    for (uint64_t const warmup : {UINT64_C(0), UINT64_C(1)}) {
+        INFO("warmup = " << warmup);
+        auto bench = quiet(6);
+        bench.warmup(warmup)
+            .epochIterations(1)
+            .targetIntervalWidth(0.1)
+            .maxEpochs(6);
+
+        auto const result = bench.compare(
+            "left",
+            [&] {
+                bench.batch(2);
+            },
+            "right", [] {});
+
+        CHECK(bench.batch() == doctest::Approx(2.0));
+        CHECK(result[0].result.config().mBatch == doctest::Approx(1.0));
+        CHECK(result[1].result.config().mBatch == doctest::Approx(1.0));
+    }
+}
+
 // NOLINTNEXTLINE
 TEST_CASE("unit_compare_writes_a_verdict_to_the_output_stream") {
     Work a;
