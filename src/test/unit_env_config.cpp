@@ -302,6 +302,31 @@ TEST_CASE("unit_env_config_bench_reads_the_environment") {
         CHECK(explicitly.minEpochTime() == chrono::milliseconds(2));
     }
 
+    {
+        ScopedConfigEnv const env("epochs=2,warmup=3,epochIterations=2");
+        Bench bench;
+        bench.output(nullptr).performanceCounters(false);
+        auto const run = [&] {
+            std::string calls;
+            bench
+                .setup([&] {
+                    calls += 'S';
+                })
+                .run([&] {
+                    calls += 'r';
+                });
+            return calls;
+        };
+
+        // One setup for all three warmup calls, then one per measured epoch.
+        CHECK(run() == "SrrrSrrSrr");
+
+        // A runner can restore one call per setup and keep the epoch count.
+        bench.warmup(0).epochIterations(0);
+        CHECK(run() == "SrSr");
+        CHECK(bench.epochIterations() == 0);
+    }
+
     // and the defaults are back once it is unset, which is what keeps
     // unit_bench_config_defaults from depending on the order tests run in
     Bench const clean;
