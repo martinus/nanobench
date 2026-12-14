@@ -5334,7 +5334,7 @@ uint64_t Bench::warmup() const noexcept {
 
 Bench& Bench::config(Config const& benchmarkConfig) {
     mConfig = benchmarkConfig;
-    return *this;
+    return epochs(mConfig.mNumEpochs);
 }
 Config const& Bench::config() const noexcept {
     return mConfig;

@@ -157,7 +157,7 @@ TEST_CASE("unit_bench_config_zero_epochs_still_ends") {
     auto config = bench.config();
     config.mNumEpochs = 0;
     bench.config(config);
-    CHECK(bench.epochs() == 0U); // TODO: A setup run would never finish.
+    CHECK(bench.epochs() == 1U);
 }
 
 // NOLINTNEXTLINE
