@@ -4490,32 +4490,37 @@ double bonferroniConfidence(size_t numComparisons) noexcept {
 }
 
 std::pair<size_t, size_t> medianIntervalIndices(size_t n, double confidence) {
-    auto const alphaHalf = (1.0 - confidence) / 2.0;
-    size_t k = 0;
-
-    if (n <= 1024U) {
-        // Exact: walk the binomial tail up from P(X = 0) = 2^-n, each term from the one before it.
-        // 2^-1024 is still a representable double, so nothing underflows into a wrong answer.
-        double p = std::pow(0.5, d(n));
-        double cumulative = 0.0;
-        for (size_t i = 0; i < n; ++i) {
-            if (i > 0U) {
-                p = p * d(n - i + 1U) / d(i);
-            }
-            if (cumulative + p > alphaHalf) {
-                break;
-            }
-            cumulative += p;
-            k = i + 1U;
+    if (!(confidence < 1.0)) {
+        return {1U, 0U};
+    }
+    // Scale the binomial weights to 1 at the mode. Starting at 2^-n would underflow for large samples.
+    // Symmetry lets us count the lower half twice, except for the single central term when n is even.
+    auto const middle = n / 2U;
+    double total = n % 2U == 0U ? 1.0 : 2.0;
+    double weight = 1.0;
+    std::vector<double> weights;
+    for (size_t i = middle; i > 0U; --i) {
+        weight *= d(i) / d(n - i + 1U);
+        if (weight < (std::numeric_limits<double>::min)()) {
+            break;
         }
-    } else {
-        // well past the point where the normal approximation of a binomial is worth arguing about
-        auto const z = 1.959963985;
-        auto const approx = d(n) / 2.0 - z * std::sqrt(d(n)) / 2.0;
-        k = approx <= 0.0 ? 0U : static_cast<size_t>(approx);
+        weights.push_back(weight);
+        total += 2.0 * weight;
     }
 
-    if (0U == k || 2U * k > n) {
+    // Accumulate from the tail so even a small corrected probability keeps its precision.
+    auto const limit = total * (1.0 - confidence) / 2.0;
+    auto k = middle - weights.size();
+    double tail = 0.0;
+    for (auto it = weights.rbegin(); it != weights.rend(); ++it) {
+        tail += *it;
+        if (tail > limit) {
+            break;
+        }
+        ++k;
+    }
+
+    if (0U == k) {
         // no interval at this confidence for this few observations
         return {1U, 0U};
     }
