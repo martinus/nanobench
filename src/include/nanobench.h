@@ -4827,6 +4827,9 @@ uint64_t Bench::compareCalibrate(detail::ErasedOp const& op, Clock::duration tar
 
 CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vector<detail::ErasedOp> const& ops) {
     auto const numOps = ops.size();
+    // The results carry the configuration compare() was called with, even if an op changes the bench
+    // while warmup, calibration or the pilot run it.
+    auto const resultConfig = mConfig;
 
     // A comparison on a machine with frequency scaling on needs these at least as much as a run()
     // does, and a program that only ever calls compare() would otherwise never see them.
@@ -4861,12 +4864,11 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
         numRounds += numOps;
     }
 
-    // Rounds, into fresh results, one per alternative. A stage is one call.
     auto runRounds = [&](size_t rounds) {
         std::vector<Result> into;
         into.reserve(numOps);
         for (auto const& name : names) {
-            Config entryConfig = mConfig;
+            Config entryConfig = resultConfig;
             entryConfig.mBenchmarkName = name;
             into.emplace_back(std::move(entryConfig));
         }
