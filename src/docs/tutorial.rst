@@ -927,6 +927,10 @@ interval excludes the baseline. Inside ``{{#alternative}}`` every tag a result t
 works too, so ``{{median(elapsed)}}`` and ``{{title}}`` are available alongside them, and
 ``{{rounds}}`` and ``{{comparisons}}`` can be used anywhere.
 
+A pair with a zero time on either side has no log ratio. If too few usable pairs remain for a
+finite interval, the bounds are zero and infinity, and ``significant`` is 0. The upper bound can
+render as ``inf``. In JSON templates use ``{{relativeHighOrNull}}`` to write ``null`` in that case.
+
 Sweeping a parameter is what this is for: run one comparison per size, render a row for each, and the
 result is a table of ratios with their uncertainty that a plot can be drawn from. Do give it enough
 rounds -- see :ref:`tutorial-compare-precision`.

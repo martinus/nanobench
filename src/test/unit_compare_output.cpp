@@ -165,6 +165,15 @@ TEST_CASE("unit_compare_output_states_the_direction") {
         CHECK(text.find("no difference resolved") != std::string::npos);
         std::ostringstream limit;
         limit << high;
+        std::ostringstream json;
+        ankerl::nanobench::render("[{{#alternative}}{{relativeHighOrNull}}"
+                                  "{{^-last}},{{/-last}}{{/alternative}}]",
+                                  cmp, json);
+        CHECK(json.str() == "[1,null]");
+        std::ostringstream raw;
+        ankerl::nanobench::render(
+            "{{#alternative}}[{{relativeHigh}}]{{/alternative}}", cmp, raw);
+        CHECK(raw.str() == "[1][" + limit.str() + "]");
         CHECK(text.find("95% CI [0.00 .. " + limit.str() + "]") !=
               std::string::npos);
     }
