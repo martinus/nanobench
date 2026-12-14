@@ -126,8 +126,8 @@ Column           Platform   Meaning
                             all epochs of iterations times elapsed time. It is the price you paid for the
                             measurement, not a property of the code being benchmarked. Use it to find
                             benchmarks that make your suite slow.
-``benchmark``    all        The name passed to :cpp:func:`run() <ankerl::nanobench::Bench::run()>`, or the
-                            title when :cpp:func:`relative() <ankerl::nanobench::Bench::relative()>` is used.
+``benchmark``    all        The benchmark name. :cpp:func:`title() <ankerl::nanobench::Bench::title()>`
+                            sets this column's heading.
 ================ ========== =================================================================================
 
 When :cpp:func:`relative() <ankerl::nanobench::Bench::relative()>` is enabled, a leading ``relative`` column
@@ -340,16 +340,19 @@ runs a lambda that is *not* measured, so the state can be restored without pollu
    std::vector<uint64_t> data = makeRandomData();
    std::vector<uint64_t> const pristine = data;
 
-   ankerl::nanobench::Bench().setup([&] { data = pristine; })
-                             .run("sort", [&] {
-                                 std::sort(data.begin(), data.end());
-                                 ankerl::nanobench::doNotOptimizeAway(data.data());
-                             });
+   ankerl::nanobench::Bench()
+       .warmup(0).epochIterations(1)
+       .setup([&] { data = pristine; })
+       .run("sort", [&] {
+           std::sort(data.begin(), data.end());
+           ankerl::nanobench::doNotOptimizeAway(data.data());
+       });
 
 .. important::
 
-   **The setup runs once per epoch, and a measured epoch defaults to a single call.** So the example
-   above restores the unsorted data before every measured sort.
+   **The setup runs once per epoch, and a measured epoch defaults to a single call.**
+   The example sets both counts explicitly so each sort gets fresh input even if
+   ``NANOBENCH_CONFIG`` requests warmup calls or several iterations per epoch.
 
    Raise :cpp:func:`epochIterations() <ankerl::nanobench::Bench::epochIterations()>` to share one
    setup between many calls when the operation can be repeated as-is and only the starting state
@@ -364,6 +367,7 @@ When every single call really does destroy the state, you have two honest option
    .. code-block:: c++
 
       bench.epochs(1000)
+           .warmup(0).epochIterations(1)
            .setup([&] { data = pristine; })
            .run("sort", [&] { std::sort(data.begin(), data.end()); });
 
@@ -510,11 +514,9 @@ means this experiment did not tell that row apart from the baseline, whatever it
 Reading the output
 ------------------
 
-**Each side's own numbers come first, the verdict after.** A ratio with no scale beside it cannot be
-told from the same ratio on a completely different scale, and a side that was wildly unstable is
-invisible in a ratio. The per-side lines are the median, nanobench's usual ``err%``, and the range -
-the same three things :cpp:func:`run() <ankerl::nanobench::Bench::run()>` reports, so they mean what
-you already expect them to mean.
+**Read the table alongside the summary.** Check the median time and ``err%`` for each alternative
+just as you would for :cpp:func:`run() <ankerl::nanobench::Bench::run()>`. The ratio alone cannot
+tell you how long either operation took or how much its measurements varied.
 
 **The interval, not the ratio, is the result.** ``2.41x`` alone is a number; ``2.41x, 95% CI [2.39 ..
 2.41]`` is a claim you can defend in a code review. If the interval were ``[0.9 .. 1.8]`` the point
@@ -525,14 +527,14 @@ which is usually a reason to raise :cpp:func:`epochs() <ankerl::nanobench::Bench
 than a conclusion. :cpp:func:`isSignificant() <ankerl::nanobench::CompareResult::isSignificant()>` is
 exactly the question of whether the interval excludes 1.
 
-**Watch for tied rounds.** When the verdict says ``(38 tied at the clock's resolution)``, both sides
-measured the same time to the last tick the clock can report. That is not evidence they are equally
-fast, it is the clock running out of resolution, and the fix is a longer epoch via
-:cpp:func:`minEpochTime() <ankerl::nanobench::Bench::minEpochTime()>` - not more rounds.
+**Watch for tied rounds.** The message ``up to 38 of 52 rounds tied at the clock's resolution``
+reports the largest tie count against the baseline. Longer epochs can help the clock distinguish
+the operations. Try increasing :cpp:func:`minEpochTime() <ankerl::nanobench::Bench::minEpochTime()>`
+when using automatic sizing.
 
-**Use more rounds than the default.** An epoch is about a millisecond, so ``epochs(51)`` costs a tenth
-of a second and buys an interval narrow enough to act on. Fewer than six rounds cannot support a 95%
-statement at all, so ``compare()`` always runs at least eight.
+**Use more rounds than the default.** With two alternatives and millisecond epochs, ``epochs(52)``
+costs about a tenth of a second. A finite 95% interval needs at least six usable pairs, so
+``compare()`` runs at least six rounds. More alternatives can raise that minimum.
 
 How it works
 ------------
@@ -555,9 +557,9 @@ Designing the experiment
    asked to be. On a shared machine that is not a remote possibility - it is what a CI runner does
    several times an hour.
 
-#. **The same count for both sides.** An epoch carries a fixed overhead - two clock reads and the
-   performance counter ioctls - and what gets compared is time *per iteration*, so that overhead is
-   divided by the count. Calibrating each side separately gives them slightly different counts and
+#. **The same count for both sides.** Each timed epoch includes about one clock read. Performance
+   counters start and stop outside the timed interval. The fixed timing overhead is divided by the
+   iteration count. Calibrating each side separately gives them slightly different counts and
    amortizes the overhead differently between them. That is a systematic bias in the ratio, which no
    amount of pairing removes: it measured 1.2% on 200µs epochs.
 
@@ -584,8 +586,9 @@ Designing the experiment
 
    The fix is to rotate. With ``N`` alternatives a **block** is ``N`` rounds, and the
    ordering within the block is arranged so that **every alternative runs in every position exactly
-   once**. Each one then has the same mean position, and a drift that is linear over the block
-   cancels exactly.
+   once**. Each alternative has the same mean position. A linear drift cancels in the mean
+   position difference, but the median difference can still be nonzero. In the three-way example
+   below, the position differences for A and B are -1, +2 and -1. Their median is -1.
 
    With two alternatives that construction is literally ``ABBA``::
 
@@ -631,9 +634,9 @@ Reducing a round to one number
 #. **The log ratio,** ``ln(tA) - ln(tB)``. A speedup is multiplicative, and logs turn that into a
    difference, which is what every statistic below assumes. It also makes the scale symmetric: twice
    as fast and half as fast are the same distance from zero, where the raw ratios 2.0 and 0.5 are
-   not. Because ``ln`` is monotonic the median commutes with it, so exponentiating at the end gives
-   back *exactly* the median of the per-round ratios - the transform costs nothing in
-   interpretation.
+   not. The logarithm preserves the ordering of the ratios. With an odd number of usable pairs,
+   exponentiating the median gives the middle ratio. With an even number, it gives the geometric
+   mean of the two middle ratios.
 
 #. **Rounds where either side measured zero are dropped.** The logarithm of zero is not a large
    number, it is negative infinity, and a single one of those makes every statistic downstream
@@ -650,10 +653,9 @@ Estimating and reporting
 
 #. **The sign test for the interval.** The interval is a pair of order statistics: with *n* rounds,
    the k-th smallest and k-th largest log ratios, where *k* is the largest one whose binomial tail
-   still fits in 2.5%. It assumes the rounds are independent and nothing else - no distribution
-   shape, no symmetry, no finite variance, no asymptotics - and it is exact at every *n* rather than
-   approximately right for large ones. It is also deterministic: there is no resampling anywhere, so
-   the same measurements always give the same interval.
+   still fits in 2.5% divided by the number of comparisons. The calculation uses the binomial
+   distribution at every sample size. It assumes independent rounds and requires no symmetry
+   or finite variance. Without resampling, the same measurements always give the same interval.
 
 #. **Significance is the interval excluding 1.** :cpp:func:`isSignificant() <ankerl::nanobench::CompareResult::isSignificant()>`
    asks only that, which is the same thing as a two-sided test at 5% - and it is reported as an
@@ -662,8 +664,8 @@ Estimating and reporting
 
 #. **Tied rounds are counted and reported.** When both sides land on the same tick, that round says
    the clock could not tell them apart, which is different information from the two being equally
-   fast. Any median-based interval collapses to zero width when most rounds tie, so the count is what
-   distinguishes a real ``1.00x .. 1.00x`` from a measurement that never had the resolution.
+   fast. If both order statistics fall among the ties, the interval collapses to ``1.00x .. 1.00x``.
+   The count helps identify measurements limited by the clock's resolution.
 
 What was rejected
 ~~~~~~~~~~~~~~~~~
@@ -686,8 +688,8 @@ can be arbitrarily slower but never faster than its floor:
        request.
    * - percentile bootstrap
      - 95.0%
-     - Wants its own asymptotics, converges slowly for a median in particular, and collapses to zero
-       width once a majority of rounds tie. Needs a seed, so the reported number depends on it.
+     - Converges slowly for a median. Resampling also makes the reported interval depend on the
+       random seed.
    * - Wilcoxon / Hodges-Lehmann
      - 91.5%
      - Narrowest, and wrong here: it wants the differences symmetric about their median, which is
@@ -919,14 +921,18 @@ need a way out of the process that is not the printed table.
 .. code-block:: text
 
    "title";"name";"relative";"relative low";"relative high";"significant";"tied rounds";"rounds";"elapsed";"error %"
-   "benchmark";"v1";1;1;1;0;0;11;1.0293e-08;0.0091
-   "benchmark";"v2";1.4271;1.3702;1.4884;1;0;11;7.2126e-09;0.0083
+   "benchmark";"v1";1;1;1;0;0;12;1.0293e-08;0.0091
+   "benchmark";"v2";1.4271;1.3702;1.4884;1;0;12;7.2126e-09;0.0083
 
 ``relative`` is the baseline's time over this alternative's, so above 1 means faster than the
 baseline; ``relative low`` and ``relative high`` bracket it, and ``significant`` is 1 when that
 interval excludes the baseline. Inside ``{{#alternative}}`` every tag a result template understands
 works too, so ``{{median(elapsed)}}`` and ``{{title}}`` are available alongside them, and
 ``{{rounds}}`` and ``{{comparisons}}`` can be used anywhere.
+
+A pair with a zero time on either side has no log ratio. If too few usable pairs remain for a
+finite interval, the bounds are zero and infinity, and ``significant`` is 0. The upper bound can
+render as ``inf``. In JSON templates use ``{{relativeHighOrNull}}`` to write ``null`` in that case.
 
 Sweeping a parameter is what this is for: run one comparison per size, render a row for each, and the
 result is a table of ratios with their uncertainty that a plot can be drawn from. Do give it enough
@@ -968,8 +974,8 @@ using half the rounds. The first is the sign test's usual slight over-coverage f
 second is an interval that quietly means less than it says.
 
 A machine too noisy to reach the target within
-:cpp:func:`maxEpochs() <ankerl::nanobench::Bench::maxEpochs()>` stops there and reports the width it
-did reach.
+:cpp:func:`maxEpochs() <ankerl::nanobench::Bench::maxEpochs()>` stops at the last complete block
+within that limit. The second stage always runs at least as many rounds as the pilot.
 
 
 .. _tutorial-template-html:

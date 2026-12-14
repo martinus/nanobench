@@ -208,6 +208,20 @@ needs a particular setting to mean anything:
        x += x;
    });
 
+With ``setup()``, all warmup calls share one setup. Each measured epoch gets its own.
+For example, ``NANOBENCH_CONFIG="warmup=3,epochIterations=2"`` runs three calls on the first
+input and two on each subsequent input. If the operation consumes its input, a benchmark runner
+can reset these two defaults before invoking the benchmark.
+
+.. code-block:: cpp
+
+   ankerl::nanobench::Bench bench;
+   bench.warmup(0).epochIterations(0);
+
+This keeps other environment settings, disables warmup and restores automatic sizing for
+``run()`` and one call per measured epoch for ``setup().run()``. The benchmark can still
+set its own counts.
+
 An unknown key, or a value that does not parse, prints one line on ``stderr`` and is ignored; the other entries still apply. Nothing
 is thrown, so a typo cannot bring down a run:
 
