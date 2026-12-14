@@ -110,9 +110,8 @@ TEST_CASE("test_warmup_with_exact_iters") {
     }
 }
 
-// TODO: Enable by default once both zero durations are safe under UBSan.
 // NOLINTNEXTLINE
-TEST_CASE("test_zero_ticks_after_warmup" * doctest::skip()) {
+TEST_CASE("test_zero_ticks_after_warmup") {
     ankerl::nanobench::Bench bench;
     bench.output(nullptr)
         .performanceCounters(false)
@@ -130,8 +129,7 @@ TEST_CASE("test_zero_ticks_after_warmup" * doctest::skip()) {
     auto const calibrated = logic.numIters();
     REQUIRE(calibrated > bench.minEpochIterations());
     logic.add(std::chrono::nanoseconds(0), pc);
-    CHECK(logic.numIters() >
-          calibrated); // TODO: Keep the count learned during warmup.
+    CHECK(logic.numIters() == calibrated);
 
     // With no target there is no calibration to preserve.
     bench.minEpochTime(std::chrono::nanoseconds(0))
