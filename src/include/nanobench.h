@@ -433,6 +433,7 @@ void render(std::string const& mustacheTemplate, std::vector<Result> const& resu
    inside it the ratio tags ``{{relative}}``, ``{{relativeLow}}``, ``{{relativeHigh}}``,
    ``{{tiedRounds}}`` and ``{{significant}}`` are available on top of everything a result tag
    already offers, so ``{{median(elapsed)}}`` and ``{{title}}`` work as they do elsewhere.
+   For JSON, ``{{relativeHighOrNull}}`` writes the upper bound when finite and ``null`` otherwise.
    ``{{rounds}}`` and ``{{comparisons}}`` describe the experiment and can be used anywhere.
 
    Without this a comparison could only be read by a human out of the printed table:
@@ -2573,6 +2574,8 @@ static bool generateCompareTag(Node const& n, CompareResult const& cmp, size_t i
         out << cmp[idx].relativeLow;
     } else if (n == "relativeHigh") {
         out << cmp[idx].relativeHigh;
+    } else if (n == "relativeHighOrNull") {
+        writeFiniteOrNull(out, cmp[idx].relativeHigh);
     } else if (n == "tiedRounds") {
         out << cmp[idx].tiedRounds;
     } else if (n == "significant") {
