@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <ios>
+#include <limits>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -154,6 +155,18 @@ TEST_CASE("unit_compare_output_states_the_direction") {
         CHECK(text == "    no difference resolved between `base` and `other`\n"
                       "    ratio 1.02x, 95% CI [0.95 .. 1.10], 12 paired "
                       "rounds, interleaved\n");
+    }
+
+    SUBCASE("too few usable pairs") {
+        auto const high = std::numeric_limits<double>::infinity();
+        auto const cmp = twoWay(2.0, 0.0, high, 0U, 6U);
+        CHECK_FALSE(cmp.isSignificant(1));
+        auto const text = summaryOf(renderText(cmp));
+        CHECK(text.find("no difference resolved") != std::string::npos);
+        std::ostringstream limit;
+        limit << high;
+        CHECK(text.find("95% CI [0.00 .. " + limit.str() + "]") !=
+              std::string::npos);
     }
 
     // rounds where both sides landed on the same clock tick cannot say which
