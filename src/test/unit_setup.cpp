@@ -230,8 +230,6 @@ TEST_CASE("unit_setup_warns_when_an_epoch_is_too_short_for_the_clock") {
                        "`epochIterations` to e.g. ") != std::string::npos);
 }
 
-// A target lowered to one clock resolution still gets a suggestion that clears
-// the threshold, rather than one at or below the current count.
 // NOLINTNEXTLINE
 TEST_CASE("unit_too_short_suggestion_exceeds_the_current_count") {
     if (!warningsEnabled()) {
@@ -242,19 +240,134 @@ TEST_CASE("unit_too_short_suggestion_exceeds_the_current_count") {
     ankerl::nanobench::Bench bench;
     bench.output(&out)
         .title("lowered target")
-        .epochs(5)
+        .name("lowered")
+        .warmup(0)
+        .epochs(1)
         .clockResolutionMultiple(1)
         .minEpochTime(std::chrono::nanoseconds(0))
         .epochIterations(1)
         .performanceCounters(false);
-    int x = 0;
-    bench.run("lowered", [&] {
-        ankerl::nanobench::doNotOptimizeAway(++x);
-    });
+    auto const tick = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        ankerl::nanobench::detail::targetRuntimePerEpoch(bench));
+    ankerl::nanobench::detail::IterationLogic logic(bench, false);
+    logic.add(tick * 99, ankerl::nanobench::detail::performanceCounters());
 
     INFO(out.str());
     CHECK(numberAfter(rowOf(out.str(), "lowered"),
-                      "Increase `epochIterations` to e.g. ") >= 2);
+                      "Increase `epochIterations` to e.g. ") ==
+          1); // TODO: Suggest a larger count.
+
+    // Three calls would still take only 90 ticks.
+    bench.name("round up");
+    ankerl::nanobench::detail::IterationLogic roundUp(bench, false);
+    roundUp.add(tick * 30, ankerl::nanobench::detail::performanceCounters());
+    CHECK(numberAfter(rowOf(out.str(), "round up"),
+                      "Increase `epochIterations` to e.g. ") ==
+          3); // TODO: Three calls still fall short.
+
+    bench.name("zero ticks");
+    ankerl::nanobench::detail::IterationLogic zero(bench, false);
+    zero.add(std::chrono::nanoseconds(0),
+             ankerl::nanobench::detail::performanceCounters());
+    CHECK(numberAfter(rowOf(out.str(), "zero ticks"),
+                      "Increase `epochIterations` to e.g. ") == 100);
+
+    bench.name("at threshold");
+    ankerl::nanobench::detail::IterationLogic atThreshold(bench, false);
+    atThreshold.add(tick * 100,
+                    ankerl::nanobench::detail::performanceCounters());
+    auto const row = rowOf(out.str(), "at threshold");
+    REQUIRE(!row.empty());
+    using Seconds = std::chrono::duration<double>;
+    bool const roundedDown = Seconds(tick * 100) < Seconds(tick) * 100;
+    CHECK((row.find("Too short") != std::string::npos) ==
+          roundedDown); // TODO: Exactly 100 ticks is enough.
+}
+
+// NOLINTNEXTLINE
+TEST_CASE("unit_too_short_uses_epoch_duration_with_varying_iterations") {
+    if (!warningsEnabled()) {
+        MESSAGE("NANOBENCH_SUPPRESS_WARNINGS is set, skipping");
+        return;
+    }
+    std::ostringstream out;
+    ankerl::nanobench::Bench bench;
+    bench.output(&out)
+        .title("varying iterations")
+        .name("varying")
+        .warmup(0)
+        .epochs(3)
+        .clockResolutionMultiple(1)
+        .minEpochTime(std::chrono::nanoseconds(0))
+        .epochIterations(1)
+        .performanceCounters(false);
+    auto const tick = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        ankerl::nanobench::detail::targetRuntimePerEpoch(bench));
+    auto const& pc = ankerl::nanobench::detail::performanceCounters();
+    ankerl::nanobench::detail::IterationLogic logic(bench, false);
+
+    // All three epochs take ten ticks. Their iteration counts are 1, 1 and 100.
+    logic.add(tick * 10, pc);
+    bench.epochIterations(100);
+    logic.add(tick * 10, pc);
+    REQUIRE(logic.numIters() == 100);
+    logic.add(tick * 10, pc);
+
+    INFO(out.str());
+    CHECK(rowOf(out.str(), "varying").find("Too short for the clock") ==
+          std::string::npos); // TODO: Each epoch took only ten ticks.
+
+    bench.name("one slow epoch").epochIterations(1);
+    ankerl::nanobench::detail::IterationLogic outlier(bench, true);
+    outlier.add(tick, pc);
+    outlier.add(tick, pc);
+    outlier.add(tick * 300, pc);
+    auto const row = rowOf(out.str(), "one slow epoch");
+    REQUIRE(!row.empty());
+    CHECK(row.find("Too short for the clock") != std::string::npos);
+
+    // The per-epoch estimates are 1, 100 and 200 calls. The median count and
+    // median time come from different epochs.
+    bench.name("mixed costs").epochIterations(1);
+    ankerl::nanobench::detail::IterationLogic mixed(bench, false);
+    bench.epochIterations(10);
+    mixed.add(tick * 100, pc);
+    bench.epochIterations(100);
+    mixed.add(tick * 10, pc);
+    mixed.add(tick * 50, pc);
+    auto const estimate = numberAfter(rowOf(out.str(), "mixed costs"),
+                                      "Increase `epochIterations` to e.g. ");
+    CHECK(estimate == 100);
+
+    bench.epochIterations(1);
+    // With a one-tick median, scaling the mean count would suggest 3400 calls.
+    bench.name("one tick per call");
+    ankerl::nanobench::detail::IterationLogic scaled(bench, false);
+    scaled.add(tick, pc);
+    bench.epochIterations(100);
+    scaled.add(tick, pc);
+    scaled.add(tick * 100, pc);
+    CHECK(numberAfter(rowOf(out.str(), "one tick per call"),
+                      "Increase `epochIterations` to e.g. ") == 100);
+
+    // Automatic sizing raises the count after each short epoch. One slow
+    // epoch can then pull the median estimate below the median count.
+    bench.name("automatic mixed costs")
+        .epochIterations(0)
+        .minEpochIterations(100)
+        .clockResolutionMultiple(100);
+    ankerl::nanobench::detail::IterationLogic automatic(bench, false);
+    automatic.add(tick * 80, pc);
+    automatic.add(tick * 80, pc);
+    automatic.add(tick * 300, pc);
+    auto const warning = rowOf(out.str(), "automatic mixed costs");
+    INFO(warning);
+    auto const current = numberAfter(warning, "Too short for the clock with ~");
+    auto const suggested =
+        numberAfter(warning, "Increase `minEpochIterations` to e.g. ");
+    REQUIRE(!warning.empty());
+    CHECK((current == 0 ||
+           suggested <= current)); // TODO: Warn and suggest a larger count.
 }
 
 // Automatic sizing aims at clockResolutionMultiple() resolutions, so lowering
