@@ -3508,15 +3508,16 @@ struct IterationLogic::Impl {
     // directly calculates new iters based on elapsed&iters, and stretches the epoch by 0-20% of random noise so epochs
     // don't get into lockstep with periodic disturbances. Makes sure we don't under- or overflow.
     ANKERL_NANOBENCH(NODISCARD) uint64_t calcBestNumIters(std::chrono::nanoseconds elapsed, uint64_t iters) noexcept {
+        // A warmup can skip calibration and leave the first measured epoch with no ticks to scale from.
+        if (elapsed.count() == 0) {
+            return mTargetRuntimePerEpoch.count() > 0 ? mNumIters : mBench.minEpochIterations();
+        }
         auto doubleElapsed = d(elapsed);
         auto doubleTargetRuntimePerEpoch = d(mTargetRuntimePerEpoch);
         auto doubleNewIters = doubleTargetRuntimePerEpoch / doubleElapsed * d(iters);
 
-        // An elapsed time of 0 (possible with a coarse clock) makes the division above produce infinity, or even NaN
-        // when the target runtime is 0 as well. Comparing with '!(a >= b)' instead of 'a < b' replaces NaN with the
-        // minimum too, so an epoch never ends up with a nonsensical number of iterations.
         auto doubleMinEpochIters = d(mBench.minEpochIterations());
-        if (!(doubleNewIters >= doubleMinEpochIters)) {
+        if (doubleNewIters < doubleMinEpochIters) {
             doubleNewIters = doubleMinEpochIters;
         }
         doubleNewIters *= 1.0 + 0.2 * mRng.uniform01();
