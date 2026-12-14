@@ -2,6 +2,7 @@
 #include <thirdparty/doctest/doctest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <iomanip>
 #include <sstream>
@@ -101,6 +102,18 @@ TEST_CASE("unit_render_measure_commands") {
     CHECK(renderedNumber("{{sum(iterations)}}", data) == doctest::Approx(4.0));
     CHECK(renderedNumber("{{maximum(iterations)}}", data) ==
           doctest::Approx(1.0));
+
+    // Half the measurements read zero ticks. The error is infinite, which
+    // JSON cannot represent as a number.
+    auto const json = ankerl::nanobench::templates::json();
+    CHECK(renderOne(json, {0, 42})
+              .find("\"medianAbsolutePercentError(elapsed)\": null,") ==
+          std::string::npos); // TODO: JSON cannot encode infinity.
+    CHECK(renderOne(json, {42, 42})
+              .find("\"medianAbsolutePercentError(elapsed)\": 0,") !=
+          std::string::npos);
+    CHECK(std::isinf(
+        renderedNumber("{{medianAbsolutePercentError(elapsed)}}", {0, 42})));
 }
 
 // A template has no arithmetic, so a report in anything but seconds needs the
