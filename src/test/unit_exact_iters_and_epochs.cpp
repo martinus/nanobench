@@ -54,6 +54,39 @@ TEST_CASE("test_exact_iters_and_epochs") {
     }
 }
 
+// NOLINTNEXTLINE
+TEST_CASE("test_do_not_optimize_away_keeps_writes_to_a_captured_variable") {
+    int count = 0;
+    ankerl::nanobench::Bench bench;
+    bench.output(nullptr)
+        .performanceCounters(false)
+        .warmup(0)
+        .epochs(3)
+        .epochIterations(5)
+        .run([&] {
+            ++count;
+            ankerl::nanobench::doNotOptimizeAway(count);
+        });
+    CHECK(count == 15);
+
+    // GCC 12 to 16 lose writes to a double on x86-64 at -O2 and -O3, even
+    // where they keep the int above.
+    double d = 1.0;
+    uint64_t u = 1;
+    bench.run([&] {
+        d *= 2.0;
+        ankerl::nanobench::doNotOptimizeAway(d);
+        u += u;
+        ankerl::nanobench::doNotOptimizeAway(u);
+    });
+    CHECK(d == doctest::Approx(32768.0));
+    CHECK(u == UINT64_C(32768));
+
+    // An odd-sized object need not fit a register operand.
+    char bytes[3] = {};
+    ankerl::nanobench::doNotOptimizeAway(bytes);
+}
+
 // epochIterations() promises that *exactly* that many iterations are run per
 // epoch. That promise used to be broken as soon as warmup() was also set: the
 // warmup epoch switched into upscaling instead of measuring, so the first
