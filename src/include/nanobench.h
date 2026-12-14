@@ -3827,7 +3827,7 @@ uint64_t correctBranchInstructions(uint64_t rawBranchInstructions, uint64_t numI
 
 size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double targetWidth, size_t numOps, size_t maxRounds) noexcept {
     auto rounds = pilotRounds;
-    if (targetWidth > 0.0 && observedWidth > targetWidth) {
+    if (pilotRounds > 0U && targetWidth > 0.0 && observedWidth > targetWidth) {
         auto const factor = (observedWidth / targetWidth) * (observedWidth / targetWidth);
         // Round the cap down before rounding the requested count up to a whole block.
         if (0U != numOps) {
