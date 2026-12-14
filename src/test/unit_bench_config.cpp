@@ -121,6 +121,12 @@ TEST_CASE("unit_bench_config_min_epoch_iterations_is_never_zero") {
     bench.minEpochIterations(0);
     CHECK(bench.minEpochIterations() == UINT64_C(1));
 
+    auto config = bench.config();
+    config.mMinEpochIterations = 0;
+    bench.config(config);
+    CHECK(bench.minEpochIterations() ==
+          UINT64_C(0)); // TODO: Run at least one iteration.
+
     // epochIterations is a different setting: 0 there means "no exact count
     // requested", so it is kept as it is
     bench.epochIterations(0);
@@ -147,6 +153,11 @@ TEST_CASE("unit_bench_config_zero_epochs_still_ends") {
 
     bench.epochs(0).epochIterations(0).setup([] {}).run("setup", [] {});
     CHECK(bench.results().size() == 2);
+
+    auto config = bench.config();
+    config.mNumEpochs = 0;
+    bench.config(config);
+    CHECK(bench.epochs() == 0U); // TODO: A setup run would never finish.
 }
 
 // NOLINTNEXTLINE
