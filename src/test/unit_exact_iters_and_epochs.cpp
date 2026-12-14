@@ -67,7 +67,7 @@ TEST_CASE("test_do_not_optimize_away_keeps_writes_to_a_captured_variable") {
             ++count;
             ankerl::nanobench::doNotOptimizeAway(count);
         });
-    WARN(count == 15); // TODO: GCC can lose writes to the captured counter.
+    CHECK(count == 15);
 
     // An odd-sized object need not fit a register operand.
     char bytes[3] = {};
