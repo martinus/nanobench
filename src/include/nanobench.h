@@ -44,6 +44,7 @@
 #include <cstring>       // memcpy
 #include <iosfwd>        // for std::ostream* custom output target in Config
 #include <string>        // all names
+#include <type_traits>   // enable_if, is_scalar
 #include <unordered_map> // holds context information of results
 #include <vector>        // holds all results
 
@@ -1539,8 +1540,7 @@ void doNotOptimizeAway(T const& val);
 
 #else
 
-// These assembly magic is directly from what Google Benchmark is doing. I have previously used what facebook's folly was doing, but
-// this seemed to have compilation problems in some cases. Google Benchmark seemed to be the most well tested anyways.
+// Based on Google Benchmark's compiler barriers.
 // see https://github.com/google/benchmark/blob/v1.7.1/include/benchmark/benchmark.h#L443-L446
 template <typename T>
 void doNotOptimizeAway(T const& val) {
@@ -1548,16 +1548,28 @@ void doNotOptimizeAway(T const& val) {
     asm volatile("" : : "r,m"(val) : "memory");
 }
 
+#    if defined(__clang__)
 template <typename T>
 void doNotOptimizeAway(T& val) {
-#    if defined(__clang__)
     // NOLINTNEXTLINE(hicpp-no-assembler)
     asm volatile("" : "+r,m"(val) : : "memory");
-#    else
-    // NOLINTNEXTLINE(hicpp-no-assembler)
-    asm volatile("" : "+m,r"(val) : : "memory");
-#    endif
 }
+#    else
+// With separate alternatives ("+m,r"), GCC can write a captured variable's new value to a temporary.
+// Even small aggregates may require memory. Use overloads because an ordinary if can make GCC
+// reserve stack space for the unused "+rm" operand at -O0.
+template <typename T>
+typename std::enable_if<std::is_scalar<T>::value>::type doNotOptimizeAway(T& val) {
+    // NOLINTNEXTLINE(hicpp-no-assembler)
+    asm volatile("" : "+rm"(val) : : "memory");
+}
+
+template <typename T>
+typename std::enable_if<!std::is_scalar<T>::value>::type doNotOptimizeAway(T& val) {
+    // NOLINTNEXTLINE(hicpp-no-assembler)
+    asm volatile("" : "+m"(val) : : "memory");
+}
+#    endif
 #endif
 
 // internally used, but visible because run() is templated.
