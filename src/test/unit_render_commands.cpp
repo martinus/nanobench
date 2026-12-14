@@ -107,8 +107,8 @@ TEST_CASE("unit_render_measure_commands") {
     // JSON cannot represent as a number.
     auto const json = ankerl::nanobench::templates::json();
     CHECK(renderOne(json, {0, 42})
-              .find("\"medianAbsolutePercentError(elapsed)\": null,") ==
-          std::string::npos); // TODO: JSON cannot encode infinity.
+              .find("\"medianAbsolutePercentError(elapsed)\": null,") !=
+          std::string::npos);
     CHECK(renderOne(json, {42, 42})
               .find("\"medianAbsolutePercentError(elapsed)\": 0,") !=
           std::string::npos);

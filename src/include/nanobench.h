@@ -329,6 +329,9 @@ ErasedOp eraseOp(Op&& op) {
  *      This measurement is a bit hard to interpret, but it is very robust against outliers. E.g. a value of 5% means that half of the
  *      measurements deviate less than 5% from the median, and the other deviate more than 5% from the median.
  *
+ *    * `{{medianAbsolutePercentErrorOrNull(<name>)}}` writes the same value as `{{medianAbsolutePercentError(<name>)}}`
+ *      when finite and `null` otherwise.
+ *
  *    * `{{sum(<name>)}}` Sum of all the measurements. E.g. `{{sum(iterations)}}` will give you the total number of iterations
 *        measured in this benchmark.
  *
@@ -2228,9 +2231,9 @@ char const* json() noexcept {
             "warmup": {{warmup}},
             "relative": {{relative}},
             "median(elapsed)": {{median(elapsed)}},
-            "medianAbsolutePercentError(elapsed)": {{medianAbsolutePercentError(elapsed)}},
+            "medianAbsolutePercentError(elapsed)": {{medianAbsolutePercentErrorOrNull(elapsed)}},
             "median(instructions)": {{median(instructions)}},
-            "medianAbsolutePercentError(instructions)": {{medianAbsolutePercentError(instructions)}},
+            "medianAbsolutePercentError(instructions)": {{medianAbsolutePercentErrorOrNull(instructions)}},
             "median(cpucycles)": {{median(cpucycles)}},
             "median(contextswitches)": {{median(contextswitches)}},
             "median(pagefaults)": {{median(pagefaults)}},
@@ -2458,9 +2461,14 @@ static bool generateMeasureTag(std::string const& command, Result const& r, Resu
         out << r.average(m) * scale;
         return true;
     }
-    if (command == "medianAbsolutePercentError") {
+    if (command == "medianAbsolutePercentError" || command == "medianAbsolutePercentErrorOrNull") {
         // a relative error is the same number whatever the unit, so this one is not scaled
-        out << r.medianAbsolutePercentError(m);
+        auto const error = r.medianAbsolutePercentError(m);
+        if (command == "medianAbsolutePercentErrorOrNull" && !std::isfinite(error)) {
+            out << "null";
+        } else {
+            out << error;
+        }
         return true;
     }
     if (command == "sum") {
