@@ -679,7 +679,8 @@ TEST_CASE("unit_compare_writes_a_verdict_to_the_output_stream") {
     // and output(nullptr) really writes nothing
     std::ostringstream silent;
     ankerl::nanobench::Bench quietBench;
-    quietBench.output(nullptr)
+    quietBench.output(&silent)
+        .output(nullptr)
         .epochs(12)
         .performanceCounters(false)
         .minEpochTime(std::chrono::microseconds(200));
@@ -836,7 +837,6 @@ TEST_CASE("unit_compare_leaves_the_stream_ready_for_a_table") {
     bench.run("before", [&] {
         a.step();
     });
-    auto const afterFirstRun = oss.str().size();
 
     bench.compare(
         "x",
@@ -847,12 +847,13 @@ TEST_CASE("unit_compare_leaves_the_stream_ready_for_a_table") {
         [&] {
             b.step();
         });
+    auto const afterComparison = oss.str().size();
     bench.run("after", [&] {
         b.step();
     });
 
     // the second run() must have written a header of its own
-    auto const tail = oss.str().substr(afterFirstRun);
+    auto const tail = oss.str().substr(afterComparison);
     CHECK(tail.find("ns/op") != std::string::npos);
     CHECK(tail.find("`after`") != std::string::npos);
 }
