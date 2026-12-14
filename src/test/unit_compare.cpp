@@ -651,10 +651,8 @@ TEST_CASE("unit_compare_keeps_the_config_from_before_the_pilot") {
         "right", [] {});
 
     CHECK(bench.batch() == doctest::Approx(2.0));
-    CHECK(result[0].result.config().mBatch ==
-          doctest::Approx(2.0)); // TODO: Keep the original batch size.
-    CHECK(result[1].result.config().mBatch ==
-          doctest::Approx(2.0)); // TODO: Keep the original batch size.
+    CHECK(result[0].result.config().mBatch == doctest::Approx(1.0));
+    CHECK(result[1].result.config().mBatch == doctest::Approx(1.0));
 }
 
 // NOLINTNEXTLINE

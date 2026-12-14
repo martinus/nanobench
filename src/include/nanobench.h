@@ -4888,12 +4888,13 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
         numRounds += numOps;
     }
 
-    // Rounds, into fresh results, one per alternative. A stage is one call.
+    // Keep the same result configuration even if a pilot callback changes the bench.
+    auto const resultConfig = mConfig;
     auto runRounds = [&](size_t rounds) {
         std::vector<Result> into;
         into.reserve(numOps);
         for (auto const& name : names) {
-            Config entryConfig = mConfig;
+            Config entryConfig = resultConfig;
             entryConfig.mBenchmarkName = name;
             into.emplace_back(std::move(entryConfig));
         }
