@@ -159,13 +159,12 @@ TEST_CASE("unit_compare_median_interval_indices") {
     // Beyond 1024 pairs, starting at 2^-n would soon underflow.
     CHECK(idx(1024, 0.95) == std::make_pair(size_t(480), size_t(543)));
     CHECK(idx(1025, 0.95) == std::make_pair(size_t(480), size_t(544)));
-    CHECK(idx(1026, 0.95).first < 481U); // TODO: Use the tightest 95% interval.
+    CHECK(idx(1026, 0.95) == std::make_pair(size_t(481), size_t(544)));
     CHECK(idx(6, std::numeric_limits<double>::quiet_NaN()) ==
           std::make_pair(size_t(1), size_t(0)));
     auto const corrected = nb::bonferroniConfidence(2);
-    CHECK(idx(1026, corrected) ==
-          idx(1026, 0.95));                    // TODO: Keep the correction.
-    CHECK(idx(1026, 0.99) == idx(1026, 0.95)); // TODO: Widen the 99% interval.
+    CHECK(idx(1026, corrected) == std::make_pair(size_t(476), size_t(549)));
+    CHECK(idx(1026, 0.99) == std::make_pair(size_t(471), size_t(554)));
     CHECK(idx(2000, 0.95) == std::make_pair(size_t(955), size_t(1044)));
     CHECK(idx(4096, 0.95) == std::make_pair(size_t(1984), size_t(2111)));
     CHECK(idx(100000, 0.95) == std::make_pair(size_t(49689), size_t(50310)));
