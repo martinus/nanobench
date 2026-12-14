@@ -1,6 +1,7 @@
 #include <nanobench.h>
 #include <thirdparty/doctest/doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 
@@ -107,4 +108,35 @@ TEST_CASE("test_warmup_with_exact_iters") {
                     i, ankerl::nanobench::Result::Measure::iterations))) ==
                 static_cast<int>(epochIterations));
     }
+}
+
+// TODO: Enable by default once both zero durations are safe under UBSan.
+// NOLINTNEXTLINE
+TEST_CASE("test_zero_ticks_after_warmup" * doctest::skip()) {
+    ankerl::nanobench::Bench bench;
+    bench.output(nullptr)
+        .performanceCounters(false)
+        .warmup(100)
+        .epochIterations(0)
+        .minEpochIterations(3)
+        .epochs(3);
+    ankerl::nanobench::detail::IterationLogic logic(bench, false);
+    auto const& pc = ankerl::nanobench::detail::performanceCounters();
+    auto const target = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        ankerl::nanobench::detail::targetRuntimePerEpoch(bench));
+
+    // A warmup that reaches the target skips calibration.
+    logic.add(target, pc);
+    auto const calibrated = logic.numIters();
+    REQUIRE(calibrated > bench.minEpochIterations());
+    logic.add(std::chrono::nanoseconds(0), pc);
+    CHECK(logic.numIters() >
+          calibrated); // TODO: Keep the count learned during warmup.
+
+    // With no target there is no calibration to preserve.
+    bench.minEpochTime(std::chrono::nanoseconds(0))
+        .maxEpochTime(std::chrono::nanoseconds(0));
+    ankerl::nanobench::detail::IterationLogic zero(bench, false);
+    zero.add(std::chrono::nanoseconds(0), pc);
+    CHECK(zero.numIters() == bench.minEpochIterations());
 }
