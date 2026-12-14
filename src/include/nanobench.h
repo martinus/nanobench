@@ -1173,8 +1173,8 @@ public:
        says.
 
        A machine too noisy to reach the target within
-       :cpp:func:`maxEpochs() <ankerl::nanobench::Bench::maxEpochs()>` stops there and reports the
-       width it did reach, rather than running forever or pretending.
+       :cpp:func:`maxEpochs() <ankerl::nanobench::Bench::maxEpochs()>` stops at the last complete
+       block within that limit. The second stage always runs at least as many rounds as the pilot.
        @endverbatim
      *
      * @param width Interval width to aim for, in log space. 0 disables.
@@ -1183,8 +1183,8 @@ public:
     ANKERL_NANOBENCH(NODISCARD) double targetIntervalWidth() const noexcept;
 
     /**
-     * @brief Upper limit on the rounds Bench::compare() runs when targetIntervalWidth() is set.
-     *        Default 1000. Never fewer than the rounds an interval needs at all, so a value below that is raised to it.
+     * @brief Upper limit on second-stage rounds when targetIntervalWidth() is set. Default 1000.
+     *        Rounded down to a whole block of alternatives, with the pilot's round count as the minimum.
      */
     Bench& maxEpochs(size_t numEpochs) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) size_t maxEpochs() const noexcept;
@@ -1745,8 +1745,8 @@ std::pair<double, double> medianInterval(std::vector<double> values, double conf
 // The width of a sign-test interval for the median shrinks as 1/sqrt(n) -- the two order statistics
 // that bracket it sit about z*sqrt(n)/2 ranks either side of the middle, so the distance between
 // them falls off with the square root of the count. So the count that reaches a target width scales
-// with the square of the ratio of widths, which is all this computes, plus the rounding the caller
-// needs: up to a whole block of `numOps`, never below what was already run, never above `maxRounds`.
+// with the square of the ratio of widths. Round the requested count up and the cap down to whole
+// blocks of `numOps`. The second stage always runs at least as many rounds as the pilot.
 //
 // `observedWidth` and `targetWidth` are both in log space, the space the interval is computed in.
 // A degenerate pilot -- every round identical, so a width of zero -- asks for the minimum rather
@@ -3802,14 +3802,15 @@ size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double tar
     auto rounds = pilotRounds;
     if (targetWidth > 0.0 && observedWidth > targetWidth) {
         auto const factor = (observedWidth / targetWidth) * (observedWidth / targetWidth);
-        // stays in double throughout and clamps before the cast back, so a pilot that measured almost
-        // nothing cannot overflow the count
-        auto const wanted = d(pilotRounds) * factor;
-        auto const capped = wanted > d(maxRounds) ? d(maxRounds) : wanted;
-        rounds = static_cast<size_t>(capped);
+        // Round the cap down before rounding the requested count up to a whole block.
+        if (0U != numOps) {
+            maxRounds -= maxRounds % numOps;
+        }
+        auto const wanted = std::ceil(d(pilotRounds) * factor);
+        rounds = wanted >= d(maxRounds) ? maxRounds : static_cast<size_t>(wanted);
     }
-    // maxRounds caps the extra rounds only. The pilot's count is the least that admits an interval at the
-    // corrected confidence, so going below it would report a degenerate [1.00 .. 1.00] instead of a width.
+    // Keep the pilot minimum even when the cap is smaller. Too few rounds can leave the
+    // second stage without a finite confidence interval.
     if (rounds < pilotRounds) {
         rounds = pilotRounds;
     }

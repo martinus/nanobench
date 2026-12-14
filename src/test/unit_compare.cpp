@@ -1349,14 +1349,17 @@ TEST_CASE("unit_compare_rounds_for_target_width") {
     CHECK(nb::roundsForTargetWidth(12, 0.1, 0.2, 2, 1000) == 12);
     CHECK(nb::roundsForTargetWidth(12, 0.2, 0.2, 2, 1000) == 12);
 
-    // The cap wins, and still lands on a whole block.
-    CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 100) == 102);
+    // Only 33 complete blocks of three fit within a cap of 100.
+    CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 100) == 99);
+    CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 99) == 99);
     CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 100) % 3 == 0);
 
-    // But it caps the extra rounds only. The pilot's count is the least that
-    // admits an interval at all, and a cap below it used to cut the run to
-    // the cap - six rounds at three comparisons have no interval, so every row
-    // read [1.00 .. 1.00] - or to nothing at maxEpochs(0).
+    // On 64-bit platforms the largest even count rounds to 2^64 as a double.
+    CHECK(nb::roundsForTargetWidth(12, 1.0, 1e-10, 2, SIZE_MAX) ==
+          SIZE_MAX - 1);
+
+    // A cap below the pilot count, including zero, leaves that count as the
+    // minimum.
     CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 5) == 12);
     CHECK(nb::roundsForTargetWidth(12, 0.1, 0.2, 2, 5) == 12);
     CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 2, 0) == 12);
@@ -1365,6 +1368,9 @@ TEST_CASE("unit_compare_rounds_for_target_width") {
     // is not a whole number of blocks is rounded up to one.
     CHECK(nb::roundsForTargetWidth(10, 0.3, 0.2, 4, 1000) % 4 == 0);
     CHECK(nb::roundsForTargetWidth(10, 0.3, 0.2, 4, 1000) >= 22);
+
+    // 10 * (3 / 2)^2 is 22.5 rounds with two alternatives.
+    CHECK(nb::roundsForTargetWidth(10, 3.0, 2.0, 2, 100) == 24);
 
     // A pilot where every round measured the same thing has a width of zero,
     // which must ask for the minimum rather than divide by it.

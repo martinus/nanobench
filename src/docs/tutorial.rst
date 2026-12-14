@@ -968,8 +968,8 @@ using half the rounds. The first is the sign test's usual slight over-coverage f
 second is an interval that quietly means less than it says.
 
 A machine too noisy to reach the target within
-:cpp:func:`maxEpochs() <ankerl::nanobench::Bench::maxEpochs()>` stops there and reports the width it
-did reach.
+:cpp:func:`maxEpochs() <ankerl::nanobench::Bench::maxEpochs()>` stops at the last complete block
+within that limit. The second stage always runs at least as many rounds as the pilot.
 
 
 .. _tutorial-template-html:
