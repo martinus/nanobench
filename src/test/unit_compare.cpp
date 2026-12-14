@@ -1342,14 +1342,13 @@ TEST_CASE("unit_compare_rounds_for_target_width") {
     CHECK(nb::roundsForTargetWidth(12, 0.2, 0.2, 2, 1000) == 12);
 
     // Only 33 complete blocks of three fit within a cap of 100.
-    CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 100) >
-          100); // TODO: Stay within the cap.
+    CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 100) == 99);
     CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 99) == 99);
     CHECK(nb::roundsForTargetWidth(12, 1.0, 0.001, 3, 100) % 3 == 0);
 
     // On 64-bit platforms the largest even count rounds to 2^64 as a double.
-    // TODO: Calling roundsForTargetWidth(12, 1.0, 1e-10, 2, SIZE_MAX)
-    // converts that value back to size_t, which is out of range.
+    CHECK(nb::roundsForTargetWidth(12, 1.0, 1e-10, 2, SIZE_MAX) ==
+          SIZE_MAX - 1);
 
     // A cap below the pilot count, including zero, leaves that count as the
     // minimum.
