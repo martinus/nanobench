@@ -3718,7 +3718,7 @@ struct IterationLogic::Impl {
                 estimates.push_back(mResult.get(i, Result::Measure::iterations) * aim / (std::max)(duration(i), tick));
             }
             // With varying costs, the median estimate can fall below the median count.
-            auto const estimate = medianOf(std::move(estimates));
+            auto const estimate = std::ceil(medianOf(std::move(estimates)));
             suggestedIters = u64((std::max)(estimate, std::floor(iters) + 1.0));
         } else if (rErrorMedian < 0.05) {
             return {};

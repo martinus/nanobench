@@ -261,8 +261,7 @@ TEST_CASE("unit_too_short_suggestion_exceeds_the_current_count") {
     ankerl::nanobench::detail::IterationLogic roundUp(bench, false);
     roundUp.add(tick * 30, ankerl::nanobench::detail::performanceCounters());
     CHECK(numberAfter(rowOf(out.str(), "round up"),
-                      "Increase `epochIterations` to e.g. ") ==
-          3); // TODO: Three calls still fall short.
+                      "Increase `epochIterations` to e.g. ") == 4);
 
     bench.name("zero ticks");
     ankerl::nanobench::detail::IterationLogic zero(bench, false);
