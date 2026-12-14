@@ -9,7 +9,6 @@
 #include <limits>
 #include <locale>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -166,14 +165,11 @@ TEST_CASE("unit_compare_output_states_the_direction") {
         CHECK(text.find("no difference resolved") != std::string::npos);
         std::ostringstream limit;
         limit << high;
-#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
         std::ostringstream json;
-        CHECK_THROWS_AS(
-            ankerl::nanobench::render("[{{#alternative}}{{relativeHighOrNull}}"
-                                      "{{^-last}},{{/-last}}{{/alternative}}]",
-                                      cmp, json),
-            std::runtime_error); // TODO: Render an unbounded limit as null.
-#endif
+        ankerl::nanobench::render("[{{#alternative}}{{relativeHighOrNull}}"
+                                  "{{^-last}},{{/-last}}{{/alternative}}]",
+                                  cmp, json);
+        CHECK(json.str() == "[1,null]");
         std::ostringstream raw;
         ankerl::nanobench::render(
             "{{#alternative}}[{{relativeHigh}}]{{/alternative}}", cmp, raw);
