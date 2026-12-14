@@ -245,18 +245,15 @@ TEST_CASE("unit_compare_median_interval") {
     REQUIRE(ratios.size() == 5U);
     CHECK(std::exp(nb::medianOf(ratios)) == doctest::Approx(2.0));
     auto const tooFew = nb::medianInterval(ratios, 0.95);
-    CHECK(std::exp(tooFew.first) ==
-          doctest::Approx(1.0)); // TODO: Allow ratios down to zero.
-    CHECK_FALSE(
-        std::isinf(std::exp(tooFew.second))); // TODO: No finite upper bound.
+    CHECK(std::exp(tooFew.first) == doctest::Approx(0.0));
+    CHECK(std::isinf(std::exp(tooFew.second)));
     auto const empty = nb::medianInterval({}, 0.95);
-    CHECK_FALSE(std::isinf(empty.first));  // TODO: Leave the lower bound open.
-    CHECK_FALSE(empty.first < 0.0);        // TODO: Include negative log ratios.
-    CHECK_FALSE(std::isinf(empty.second)); // TODO: Leave the upper bound open.
-    CHECK_FALSE(empty.second > 0.0);       // TODO: Include positive log ratios.
+    CHECK(std::isinf(empty.first));
+    CHECK(empty.first < 0.0);
+    CHECK(std::isinf(empty.second));
+    CHECK(empty.second > 0.0);
     auto const width = tooFew.second - tooFew.first;
-    CHECK(nb::roundsForTargetWidth(6, width, 0.1, 2, 20) ==
-          6U); // TODO: Use the available rounds.
+    CHECK(nb::roundsForTargetWidth(6, width, 0.1, 2, 20) == 20U);
     CHECK(nb::roundsForTargetWidth(0, width, 0.1, 2, 20) == 0U);
 
     // the input is taken by value, so the caller's order is not disturbed
