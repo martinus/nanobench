@@ -3608,7 +3608,6 @@ struct IterationLogic::Impl {
 
         // prepare column data ///////
         std::vector<fmt::MarkDownColumn> columns;
-        auto const rMedian = mResult.median(Result::Measure::elapsed);
 
         if (mBench.relative()) {
             double relativePercent = 100.0;
@@ -3617,6 +3616,7 @@ struct IterationLogic::Impl {
                 // give a skewed percentage as soon as the baseline was run with a different batch size.
                 // See https://github.com/martinus/nanobench/issues/131
                 // This is (baseline / baselineBatch) / (rMedian / batch) as a single fraction, so one guard does.
+                auto const rMedian = mResult.median(Result::Measure::elapsed);
                 auto const& baseline = mBench.results().front();
                 auto const num = baseline.median(Result::Measure::elapsed) * mBench.batch();
                 auto const den = rMedian * baseline.config().mBatch;
@@ -3665,7 +3665,7 @@ struct IterationLogic::Impl {
             os << col.value();
         }
         os << "| ";
-        auto const note = instabilityNote(rMedian, rErrorMedian);
+        auto const note = instabilityNote(rErrorMedian);
         if (!note.empty()) {
             os << ":wavy_dash: ";
         }
@@ -3683,24 +3683,43 @@ struct IterationLogic::Impl {
     // call per epoch. Lowering clockResolutionMultiple() and minEpochTime() gets automatic sizing here too.
     //
     // An exact epochIterations() also ignores minEpochIterations(), so that is the knob to name then.
-    ANKERL_NANOBENCH(NODISCARD) std::string instabilityNote(double rMedian, double rErrorMedian) const {
+    ANKERL_NANOBENCH(NODISCARD) std::string instabilityNote(double rErrorMedian) const {
         if (!isWarningsEnabled()) {
             return {};
         }
-        auto const avgIters = d(mTotalNumIters) / d(mBench.epochs());
+        auto iters = d(mTotalNumIters) / d(mResult.size());
         char const* what = "Unstable";
-        auto suggestedIters = u64(avgIters * 10);
+        auto suggestedIters = u64(iters * 10);
 
-        // in seconds, like the median: per-iteration time times the iterations of an average epoch
-        auto const threshold = d(clockResolution()) * 100.0;
-        auto const epoch = rMedian * avgIters;
+        // Compare in nanoseconds so exactly 100 ticks cannot round below the threshold in seconds.
+        auto const tick = std::chrono::duration<double, std::nano>(clockResolution()).count();
+        auto const threshold = tick * 100.0;
+        // A slow outlier must not hide that the typical epoch is too short. Reconstruct
+        // each duration with its own iteration count and round back to whole nanoseconds.
+        auto const duration = [&](size_t i) {
+            return std::round(mResult.get(i, Result::Measure::elapsed) * mResult.get(i, Result::Measure::iterations) * 1e9);
+        };
+        std::vector<double> durations;
+        durations.reserve(mResult.size());
+        for (size_t i = 0; i < mResult.size(); ++i) {
+            durations.push_back(duration(i));
+        }
+        auto const epoch = medianOf(std::move(durations));
         if (epoch < threshold) {
             // Scaled to what automatic sizing would aim for, and never below the threshold itself, or a lowered
             // target could suggest fewer iterations than there are. An epoch that read as zero ticks counts as one
             // tick, so the ratio stays finite.
             what = "Too short for the clock";
-            auto const aim = (std::max)(std::chrono::duration<double>(mTargetRuntimePerEpoch).count(), threshold);
-            suggestedIters = u64(avgIters * aim / (std::max)(epoch, threshold / 100.0));
+            iters = mResult.median(Result::Measure::iterations);
+            auto const aim = (std::max)(d(mTargetRuntimePerEpoch.count()), threshold);
+            std::vector<double> estimates;
+            estimates.reserve(mResult.size());
+            for (size_t i = 0; i < mResult.size(); ++i) {
+                estimates.push_back(mResult.get(i, Result::Measure::iterations) * aim / (std::max)(duration(i), tick));
+            }
+            // With varying costs, the median estimate can fall below the median count.
+            auto const estimate = medianOf(std::move(estimates));
+            suggestedIters = u64((std::max)(estimate, std::floor(iters) + 1.0));
         } else if (rErrorMedian < 0.05) {
             return {};
         }
@@ -3708,7 +3727,7 @@ struct IterationLogic::Impl {
         // More calls per epoch with a setup() means more calls per setup, which is only right when they can share it.
         // For an op that consumes its input, the bare advice would bring back exactly the measurement setup() is there
         // to prevent: one call on fresh input and the rest on what it left.
-        return std::string(" (") + what + " with ~" + fmt::Number(1, 1, avgIters).to_s() + " iters. " +
+        return std::string(" (") + what + " with ~" + fmt::Number(1, 1, iters).to_s() + " iters. " +
                (mHasSetup ? "If calls can share one setup, increase `" : "Increase `") +
                (hasExactNumIters() ? "epochIterations" : "minEpochIterations") + "` to e.g. " + fmt::to_s(suggestedIters) + ")";
     }

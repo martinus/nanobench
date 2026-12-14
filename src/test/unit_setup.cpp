@@ -254,8 +254,7 @@ TEST_CASE("unit_too_short_suggestion_exceeds_the_current_count") {
 
     INFO(out.str());
     CHECK(numberAfter(rowOf(out.str(), "lowered"),
-                      "Increase `epochIterations` to e.g. ") ==
-          1); // TODO: Suggest a larger count.
+                      "Increase `epochIterations` to e.g. ") == 2);
 
     // Three calls would still take only 90 ticks.
     bench.name("round up");
@@ -278,10 +277,7 @@ TEST_CASE("unit_too_short_suggestion_exceeds_the_current_count") {
                     ankerl::nanobench::detail::performanceCounters());
     auto const row = rowOf(out.str(), "at threshold");
     REQUIRE(!row.empty());
-    using Seconds = std::chrono::duration<double>;
-    bool const roundedDown = Seconds(tick * 100) < Seconds(tick) * 100;
-    CHECK((row.find("Too short") != std::string::npos) ==
-          roundedDown); // TODO: Exactly 100 ticks is enough.
+    CHECK(row.find("Too short") == std::string::npos);
 }
 
 // NOLINTNEXTLINE
@@ -314,8 +310,8 @@ TEST_CASE("unit_too_short_uses_epoch_duration_with_varying_iterations") {
     logic.add(tick * 10, pc);
 
     INFO(out.str());
-    CHECK(rowOf(out.str(), "varying").find("Too short for the clock") ==
-          std::string::npos); // TODO: Each epoch took only ten ticks.
+    CHECK(rowOf(out.str(), "varying").find("Too short for the clock") !=
+          std::string::npos);
 
     bench.name("one slow epoch").epochIterations(1);
     ankerl::nanobench::detail::IterationLogic outlier(bench, true);
@@ -365,9 +361,8 @@ TEST_CASE("unit_too_short_uses_epoch_duration_with_varying_iterations") {
     auto const current = numberAfter(warning, "Too short for the clock with ~");
     auto const suggested =
         numberAfter(warning, "Increase `minEpochIterations` to e.g. ");
-    REQUIRE(!warning.empty());
-    CHECK((current == 0 ||
-           suggested <= current)); // TODO: Warn and suggest a larger count.
+    REQUIRE(current > 0);
+    CHECK(suggested > current);
 }
 
 // Automatic sizing aims at clockResolutionMultiple() resolutions, so lowering
