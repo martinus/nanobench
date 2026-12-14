@@ -5556,6 +5556,10 @@ double BigO::normalizedRootMeanSquare() const noexcept {
 }
 
 bool BigO::operator<(BigO const& other) const noexcept {
+    // An overflowing model can have a NaN error. Mixing name order and error order would make the comparison cyclic.
+    if (std::isnan(mNormalizedRootMeanSquare) != std::isnan(other.mNormalizedRootMeanSquare)) {
+        return std::isnan(other.mNormalizedRootMeanSquare);
+    }
     return (mNormalizedRootMeanSquare < other.mNormalizedRootMeanSquare) ||
            (!(mNormalizedRootMeanSquare > other.mNormalizedRootMeanSquare) && mName < other.mName);
 }

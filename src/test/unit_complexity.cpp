@@ -242,8 +242,8 @@ TEST_CASE("unit_complexity_ordering_is_a_strict_weak_ordering") {
     REQUIRE(std::isnan(overflow.normalizedRootMeanSquare()));
     CHECK(best < worse);
     CHECK(worse < overflow);
-    CHECK(overflow < best);       // TODO: Break the comparison cycle.
-    CHECK_FALSE(best < overflow); // TODO: Rank numeric errors first.
+    CHECK_FALSE(overflow < best);
+    CHECK(best < overflow);
 }
 
 // NOLINTNEXTLINE
