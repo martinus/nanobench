@@ -650,10 +650,9 @@ Estimating and reporting
 
 #. **The sign test for the interval.** The interval is a pair of order statistics: with *n* rounds,
    the k-th smallest and k-th largest log ratios, where *k* is the largest one whose binomial tail
-   still fits in 2.5%. It assumes the rounds are independent and nothing else - no distribution
-   shape, no symmetry, no finite variance, no asymptotics - and it is exact at every *n* rather than
-   approximately right for large ones. It is also deterministic: there is no resampling anywhere, so
-   the same measurements always give the same interval.
+   still fits in 2.5% divided by the number of comparisons. The calculation uses the binomial
+   distribution at every sample size. It assumes independent rounds and requires no symmetry
+   or finite variance. Without resampling, the same measurements always give the same interval.
 
 #. **Significance is the interval excluding 1.** :cpp:func:`isSignificant() <ankerl::nanobench::CompareResult::isSignificant()>`
    asks only that, which is the same thing as a two-sided test at 5% - and it is reported as an

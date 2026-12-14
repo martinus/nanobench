@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -155,20 +156,17 @@ TEST_CASE("unit_compare_median_interval_indices") {
         }
     }
 
-    // Past 1024 observations the binomial tail is not walked term by term any
-    // more; a normal approximation of it takes over. That branch had never run
-    // here - every case above is in the exact one - and these are its answers,
-    // worked out from k = n/2 - z*sqrt(n)/2 rather than from the code.
+    // Past 1024 pairs, where the tail walk in the test below would underflow.
+    // These used a normal approximation at a fixed 95% before, which was off
+    // by one at 1026 and ignored a stricter confidence altogether.
     CHECK(idx(1025, 0.95) == std::make_pair(size_t(480), size_t(544)));
+    CHECK(idx(1026, 0.95) == std::make_pair(size_t(481), size_t(544)));
+    auto const corrected = nb::bonferroniConfidence(2);
+    CHECK(idx(1026, corrected) == std::make_pair(size_t(476), size_t(549)));
+    CHECK(idx(1026, 0.99) == std::make_pair(size_t(471), size_t(554)));
     CHECK(idx(2000, 0.95) == std::make_pair(size_t(955), size_t(1044)));
     CHECK(idx(4096, 0.95) == std::make_pair(size_t(1984), size_t(2111)));
     CHECK(idx(100000, 0.95) == std::make_pair(size_t(49689), size_t(50310)));
-
-    // The boundary itself, which is only assertable because the two branches
-    // disagree there: exact says (480, 543) and the approximation would say
-    // (479, 544). A test at any n where they agree could not tell which one
-    // ran.
-    CHECK(idx(1024, 0.95) == std::make_pair(size_t(480), size_t(543)));
 
     // Too few observations to make the statement at all. Five rounds cannot
     // support a 95% interval - even the full range only covers 93.75% - and
@@ -182,8 +180,11 @@ TEST_CASE("unit_compare_median_interval_indices") {
         INFO("n = " << n);
         CHECK(idx(n, 0.95) == std::make_pair(size_t(1), size_t(0)));
     }
-    // and 99% needs one more round than 95% does
+    CHECK(idx(6, std::numeric_limits<double>::quiet_NaN()) ==
+          std::make_pair(size_t(1), size_t(0)));
+    // A 99% interval needs eight usable pairs.
     CHECK(idx(6, 0.99).first > idx(6, 0.99).second);
+    CHECK(idx(7, 0.99).first > idx(7, 0.99).second);
     CHECK(idx(8, 0.99).first <= idx(8, 0.99).second);
 
     // The interval is symmetric about the middle: as many order statistics are
@@ -195,6 +196,54 @@ TEST_CASE("unit_compare_median_interval_indices") {
         if (pair.first <= pair.second) {
             CHECK(pair.first == n - 1U - pair.second);
         }
+    }
+}
+
+// Checks every n up to 1024 against a different way of computing the same
+// interval: walking the binomial tail up from P(X = 0) = 2^-n, which cannot
+// underflow there. The implementation starts at the mode instead and treats
+// odd and even n differently, which the handful of fixed answers above does
+// not pin down.
+// NOLINTNEXTLINE
+TEST_CASE("unit_compare_median_interval_indices_match_the_tail_walk") {
+    auto reference = [](size_t n, double confidence) {
+        auto const alphaHalf = (1.0 - confidence) / 2.0;
+        auto p = std::pow(0.5, static_cast<double>(n));
+        auto cumulative = 0.0;
+        size_t k = 0;
+        for (size_t i = 0; i < n; ++i) {
+            if (i > 0U) {
+                p = p * static_cast<double>(n - i + 1U) /
+                    static_cast<double>(i);
+            }
+            if (cumulative + p > alphaHalf) {
+                break;
+            }
+            cumulative += p;
+            k = i + 1U;
+        }
+        if (0U == k) {
+            return std::make_pair(size_t(1), size_t(0));
+        }
+        return std::make_pair(k - 1U, n - k);
+    };
+
+    for (double const confidence :
+         {0.95, 0.99, nb::bonferroniConfidence(2), nb::bonferroniConfidence(5),
+          nb::bonferroniConfidence(20)}) {
+        for (size_t n = 0; n <= 1024; ++n) {
+            INFO("n = " << n << ", confidence = " << confidence);
+            CHECK(nb::medianIntervalIndices(n, confidence) ==
+                  reference(n, confidence));
+        }
+    }
+
+    // A 100% interval does not exist at any n, not even where the outermost
+    // weights underflow.
+    for (size_t const n : {size_t(6), size_t(1024), size_t(100000)}) {
+        INFO("n = " << n);
+        CHECK(nb::medianIntervalIndices(n, 1.0) ==
+              std::make_pair(size_t(1), size_t(0)));
     }
 }
 
