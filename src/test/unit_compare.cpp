@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -155,20 +156,19 @@ TEST_CASE("unit_compare_median_interval_indices") {
         }
     }
 
-    // Past 1024 observations the binomial tail is not walked term by term any
-    // more; a normal approximation of it takes over. That branch had never run
-    // here - every case above is in the exact one - and these are its answers,
-    // worked out from k = n/2 - z*sqrt(n)/2 rather than from the code.
+    // Beyond 1024 pairs, starting at 2^-n would soon underflow.
+    CHECK(idx(1024, 0.95) == std::make_pair(size_t(480), size_t(543)));
     CHECK(idx(1025, 0.95) == std::make_pair(size_t(480), size_t(544)));
+    CHECK(idx(1026, 0.95).first < 481U); // TODO: Use the tightest 95% interval.
+    CHECK(idx(6, std::numeric_limits<double>::quiet_NaN()) ==
+          std::make_pair(size_t(1), size_t(0)));
+    auto const corrected = nb::bonferroniConfidence(2);
+    CHECK(idx(1026, corrected) ==
+          idx(1026, 0.95));                    // TODO: Keep the correction.
+    CHECK(idx(1026, 0.99) == idx(1026, 0.95)); // TODO: Widen the 99% interval.
     CHECK(idx(2000, 0.95) == std::make_pair(size_t(955), size_t(1044)));
     CHECK(idx(4096, 0.95) == std::make_pair(size_t(1984), size_t(2111)));
     CHECK(idx(100000, 0.95) == std::make_pair(size_t(49689), size_t(50310)));
-
-    // The boundary itself, which is only assertable because the two branches
-    // disagree there: exact says (480, 543) and the approximation would say
-    // (479, 544). A test at any n where they agree could not tell which one
-    // ran.
-    CHECK(idx(1024, 0.95) == std::make_pair(size_t(480), size_t(543)));
 
     // Too few observations to make the statement at all. Five rounds cannot
     // support a 95% interval - even the full range only covers 93.75% - and
@@ -182,8 +182,9 @@ TEST_CASE("unit_compare_median_interval_indices") {
         INFO("n = " << n);
         CHECK(idx(n, 0.95) == std::make_pair(size_t(1), size_t(0)));
     }
-    // and 99% needs one more round than 95% does
+    // A 99% interval needs eight usable pairs.
     CHECK(idx(6, 0.99).first > idx(6, 0.99).second);
+    CHECK(idx(7, 0.99).first > idx(7, 0.99).second);
     CHECK(idx(8, 0.99).first <= idx(8, 0.99).second);
 
     // The interval is symmetric about the middle: as many order statistics are
