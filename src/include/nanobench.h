@@ -3833,7 +3833,7 @@ size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double tar
         if (0U != numOps) {
             maxRounds -= maxRounds % numOps;
         }
-        auto const wanted = d(pilotRounds) * factor;
+        auto const wanted = std::ceil(d(pilotRounds) * factor);
         rounds = wanted >= d(maxRounds) ? maxRounds : static_cast<size_t>(wanted);
     }
     // Keep the pilot minimum even when the cap is smaller. Too few rounds can leave the

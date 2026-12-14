@@ -1362,8 +1362,7 @@ TEST_CASE("unit_compare_rounds_for_target_width") {
     CHECK(nb::roundsForTargetWidth(10, 0.3, 0.2, 4, 1000) >= 22);
 
     // 10 * (3 / 2)^2 is 22.5 rounds with two alternatives.
-    CHECK(nb::roundsForTargetWidth(10, 3.0, 2.0, 2, 100) <
-          23); // TODO: Fit the full estimate.
+    CHECK(nb::roundsForTargetWidth(10, 3.0, 2.0, 2, 100) == 24);
 
     // A pilot where every round measured the same thing has a width of zero,
     // which must ask for the minimum rather than divide by it.
