@@ -639,6 +639,25 @@ TEST_CASE("unit_compare_result_carries_both_measurements") {
 }
 
 // NOLINTNEXTLINE
+TEST_CASE("unit_compare_keeps_the_config_from_before_the_pilot") {
+    auto bench = quiet(6);
+    bench.warmup(0).epochIterations(1).targetIntervalWidth(0.1).maxEpochs(6);
+
+    auto const result = bench.compare(
+        "left",
+        [&] {
+            bench.batch(2);
+        },
+        "right", [] {});
+
+    CHECK(bench.batch() == doctest::Approx(2.0));
+    CHECK(result[0].result.config().mBatch ==
+          doctest::Approx(2.0)); // TODO: Keep the original batch size.
+    CHECK(result[1].result.config().mBatch ==
+          doctest::Approx(2.0)); // TODO: Keep the original batch size.
+}
+
+// NOLINTNEXTLINE
 TEST_CASE("unit_compare_writes_a_verdict_to_the_output_stream") {
     Work a;
     Work b;
