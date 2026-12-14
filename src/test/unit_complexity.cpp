@@ -232,6 +232,18 @@ TEST_CASE("unit_complexity_ordering_is_a_strict_weak_ordering") {
     CHECK(a < b);
     CHECK_FALSE(b < a);
     CHECK_FALSE(a < a);
+
+    // Cubing these sizes overflows. Name order alone would put the
+    // unrankable model between the constant and linear fits.
+    BigO::RangeMeasure const large{{1e110, 1.0}, {2e110, 2.0}};
+    BigO const best("z", large, linear);
+    BigO const worse("a", large, one);
+    BigO const overflow("b", large, cubed);
+    REQUIRE(std::isnan(overflow.normalizedRootMeanSquare()));
+    CHECK(best < worse);
+    CHECK(worse < overflow);
+    CHECK(overflow < best);       // TODO: Break the comparison cycle.
+    CHECK_FALSE(best < overflow); // TODO: Rank numeric errors first.
 }
 
 // NOLINTNEXTLINE
