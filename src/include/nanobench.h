@@ -1223,7 +1223,7 @@ public:
      *
      * @see minEpochTime, maxEpochTime, minEpochIterations
      *
-     * @param numIters Minimum number of iterations per epoch.
+     * @param numIters Minimum number of iterations per epoch. Zero is raised to one.
      */
     Bench& minEpochIterations(uint64_t numIters) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) uint64_t minEpochIterations() const noexcept;
@@ -5334,6 +5334,10 @@ uint64_t Bench::warmup() const noexcept {
 
 Bench& Bench::config(Config const& benchmarkConfig) {
     mConfig = benchmarkConfig;
+    // Through the setters again for the values they normalize, so a zero cannot get in this way either. A setter
+    // that starts normalizing its value belongs here too.
+    epochs(mConfig.mNumEpochs);
+    minEpochIterations(mConfig.mMinEpochIterations);
     return *this;
 }
 Config const& Bench::config() const noexcept {
