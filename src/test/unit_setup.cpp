@@ -257,6 +257,55 @@ TEST_CASE("unit_too_short_suggestion_exceeds_the_current_count") {
                       "Increase `epochIterations` to e.g. ") >= 2);
 }
 
+// The same with epochs of a known length, fed straight into the iteration
+// logic, so the suggestion can be checked exactly. The target is lowered to one
+// clock resolution, so the suggestion aims at the 100-tick threshold.
+// NOLINTNEXTLINE
+TEST_CASE("unit_too_short_suggestion_for_known_epoch_times") {
+    if (!warningsEnabled()) {
+        MESSAGE("NANOBENCH_SUPPRESS_WARNINGS is set, skipping");
+        return;
+    }
+    namespace nbd = ankerl::nanobench::detail;
+    std::ostringstream out;
+    ankerl::nanobench::Bench bench;
+    bench.output(&out)
+        .title("known epoch times")
+        .warmup(0)
+        .epochs(1)
+        .clockResolutionMultiple(1)
+        .minEpochTime(std::chrono::nanoseconds(0))
+        .epochIterations(1)
+        .performanceCounters(false);
+    auto const tick = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        nbd::targetRuntimePerEpoch(bench));
+    auto rowFor = [&](char const* name, std::chrono::nanoseconds elapsed) {
+        bench.name(name);
+        nbd::IterationLogic logic(bench, false);
+        logic.add(elapsed, nbd::performanceCounters());
+        return rowOf(out.str(), name);
+    };
+    auto suggestionFor = [&](char const* name,
+                             std::chrono::nanoseconds elapsed) {
+        return numberAfter(rowFor(name, elapsed),
+                           "Increase `epochIterations` to e.g. ");
+    };
+
+    INFO(out.str());
+    // 100/99 calls rounds to one, which is the count it already has.
+    CHECK(suggestionFor("99 ticks", tick * 99) == 2);
+    // 100/30 calls rounds to three, which would still take only 90 ticks.
+    CHECK(suggestionFor("30 ticks", tick * 30) == 4);
+    // An epoch that read zero ticks counts as one.
+    CHECK(suggestionFor("zero ticks", std::chrono::nanoseconds(0)) == 100);
+
+    // Exactly 100 ticks is enough, even where the time in seconds rounds below
+    // 100 times the resolution in seconds.
+    auto const row = rowFor("100 ticks", tick * 100);
+    REQUIRE(!row.empty());
+    CHECK(row.find("Too short") == std::string::npos);
+}
+
 // Automatic sizing aims at clockResolutionMultiple() resolutions, so lowering
 // it - and minEpochTime(), which would otherwise hold the epoch at 1ms - gives
 // epochs as short as any exact count can. They carry the same Clock::now()
