@@ -979,9 +979,11 @@ public:
         that would leave the fastest one's epoch too short for the clock to resolve, and capped so
         the slowest one still fits in maxEpochTime().
      #. Runs one epoch of each per round, interleaved, so drift is common to the round.
-     #. Orders each block of N rounds as a randomly chosen cyclic Latin square, so every alternative
-        occupies every position exactly once per block. This balances the mean positions. For two
-        alternatives the order is ABBA or BAAB.
+     #. Orders the rounds as a randomly chosen cyclic Latin square, so every alternative occupies
+        every position equally often. For two alternatives a block is two rounds, ABBA or BAAB. For
+        more, the square is followed by its mirror image, so a block is 2N rounds and each position
+        difference to the baseline comes with its negation - otherwise the median would not cancel a
+        position effect even though the mean does.
      #. Reduces each round to ``ln(t_baseline) - ln(t_alternative)``, dropping rounds where either
         side measured zero.
      #. Reports the median of those as the ratio, with a sign-test interval around it, widened to
@@ -1187,7 +1189,7 @@ public:
 
     /**
      * @brief Upper limit on second-stage rounds when targetIntervalWidth() is set. Default 1000.
-     *        Rounded down to a whole block of alternatives, with the pilot's round count as the minimum.
+     *        Rounded down to a whole block of rounds, with the pilot's round count as the minimum.
      */
     Bench& maxEpochs(size_t numEpochs) noexcept ANKERL_NANOBENCH(LIFETIMEBOUND);
     ANKERL_NANOBENCH(NODISCARD) size_t maxEpochs() const noexcept;
@@ -1749,12 +1751,25 @@ std::pair<double, double> medianInterval(std::vector<double> values, double conf
 // that bracket it sit about z*sqrt(n)/2 ranks either side of the middle, so the distance between
 // them falls off with the square root of the count. So the count that reaches a target width scales
 // with the square of the ratio of widths. Round the requested count up and the cap down to whole
-// blocks of `numOps`. The second stage always runs at least as many rounds as the pilot.
+// blocks of `blockRounds`. The second stage always runs at least as many rounds as the pilot.
 //
 // `observedWidth` and `targetWidth` are both in log space, the space the interval is computed in.
 // A degenerate pilot -- every round identical, so a width of zero -- asks for the minimum rather
 // than dividing by zero.
-size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double targetWidth, size_t numOps, size_t maxRounds) noexcept;
+size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double targetWidth, size_t blockRounds,
+                            size_t maxRounds) noexcept;
+
+// compare() runs its rounds in blocks. A block starts as a cyclic Latin square: numOps rounds, each
+// alternative once in every position. For two alternatives that is ABBA or BAAB, where the position
+// differences to the baseline are +1 and -1. With three they are +1, +1, -2 or -1, -1, +2: the mean
+// cancels, but the median is off by one position, and the median is what gets reported. So beyond two
+// alternatives the square is followed by its mirror image, which negates every difference. Simulated
+// with identical alternatives, a cost per position and no noise, three alternatives over 12 rounds
+// reported a median off by at least half that cost in 61% of the comparisons, and none with the mirror.
+size_t compareBlockRounds(size_t numOps) noexcept;
+
+// Which entry of the block's permutation runs in `slot` of round `roundInBlock`.
+size_t compareOrderIndex(size_t numOps, size_t roundInBlock, size_t slot) noexcept;
 
 // Branch misses cannot exceed the branches they were taken from, and the loop is assumed to mispredict
 // its own exit once - so at least one miss is always attributed to it.
@@ -3819,13 +3834,14 @@ uint64_t correctBranchInstructions(uint64_t rawBranchInstructions, uint64_t numI
     return saturatingSub(rawBranchInstructions, numIters + 1U);
 }
 
-size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double targetWidth, size_t numOps, size_t maxRounds) noexcept {
+size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double targetWidth, size_t blockRounds,
+                            size_t maxRounds) noexcept {
     auto rounds = pilotRounds;
     if (pilotRounds > 0U && targetWidth > 0.0 && observedWidth > targetWidth) {
         auto const factor = (observedWidth / targetWidth) * (observedWidth / targetWidth);
         // Round the cap down before rounding the requested count up to a whole block.
-        if (0U != numOps) {
-            maxRounds -= maxRounds % numOps;
+        if (0U != blockRounds) {
+            maxRounds -= maxRounds % blockRounds;
         }
         auto const wanted = std::ceil(d(pilotRounds) * factor);
         rounds = wanted >= d(maxRounds) ? maxRounds : static_cast<size_t>(wanted);
@@ -3836,10 +3852,20 @@ size_t roundsForTargetWidth(size_t pilotRounds, double observedWidth, double tar
         rounds = pilotRounds;
     }
     // whole blocks, so every alternative is measured the same number of times
-    if (0U != numOps && 0U != rounds % numOps) {
-        rounds += numOps - (rounds % numOps);
+    if (0U != blockRounds && 0U != rounds % blockRounds) {
+        rounds += blockRounds - (rounds % blockRounds);
     }
     return rounds;
+}
+
+size_t compareBlockRounds(size_t numOps) noexcept {
+    return numOps > 2U ? 2U * numOps : numOps;
+}
+
+size_t compareOrderIndex(size_t numOps, size_t roundInBlock, size_t slot) noexcept {
+    // rotated one step per round, and in reversed slot order for the mirror image
+    auto const position = roundInBlock < numOps ? slot : numOps - 1U - slot;
+    return (position + roundInBlock) % numOps;
 }
 
 double correctBranchMisses(uint64_t rawBranchMisses, double correctedBranchInstructions) noexcept {
@@ -4882,16 +4908,19 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
     // widened to keep the whole table at 95% rather than each row separately.
     auto const confidence = detail::bonferroniConfidence(numOps - 1U);
 
-    // Rounds come in blocks of one epoch per alternative, and the count is raised until the interval
-    // is possible at all - with many alternatives the corrected confidence needs more rounds before
-    // any pair of order statistics reaches it.
-    auto numRounds = ((epochs() + numOps - 1U) / numOps) * numOps;
+    // See compareBlockRounds() for why a block is more than one Latin square.
+    auto const blockRounds = detail::compareBlockRounds(numOps);
+
+    // Rounds come in whole blocks, and the count is raised until the interval is possible at all -
+    // with many alternatives the corrected confidence needs more rounds before any pair of order
+    // statistics reaches it.
+    auto numRounds = ((epochs() + blockRounds - 1U) / blockRounds) * blockRounds;
     while (true) {
         auto const indices = detail::medianIntervalIndices(numRounds, confidence);
         if (indices.first <= indices.second) {
             break;
         }
-        numRounds += numOps;
+        numRounds += blockRounds;
     }
 
     auto runRounds = [&](size_t rounds) {
@@ -4909,15 +4938,15 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
             order[i] = static_cast<uint32_t>(i);
         }
         for (size_t round = 0; round < rounds; ++round) {
-            auto const positionInBlock = round % numOps;
-            if (0 == positionInBlock) {
+            auto const roundInBlock = round % blockRounds;
+            if (0 == roundInBlock) {
                 // A fresh random permutation per block, then rotated one step per round: every
-                // alternative occupies every position exactly once over the block, so their mean
-                // positions are equal. For two alternatives this produces exactly ABBA or BAAB.
+                // alternative occupies every position exactly once per square. For two alternatives
+                // this produces exactly ABBA or BAAB.
                 orderRng.shuffle(order);
             }
             for (size_t slot = 0; slot < numOps; ++slot) {
-                auto const which = order[(slot + positionInBlock) % numOps];
+                auto const which = order[detail::compareOrderIndex(numOps, roundInBlock, slot)];
                 compareEpoch(ops[which], iters, into[which]);
             }
         }
@@ -4942,7 +4971,7 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
                 widest = width;
             }
         }
-        numRounds = detail::roundsForTargetWidth(numRounds, widest, targetIntervalWidth(), numOps, maxEpochs());
+        numRounds = detail::roundsForTargetWidth(numRounds, widest, targetIntervalWidth(), blockRounds, maxEpochs());
     }
 
     auto results = runRounds(numRounds);

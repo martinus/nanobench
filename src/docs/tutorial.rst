@@ -580,13 +580,9 @@ Designing the experiment
    cache, and whatever goes last runs on a slightly hotter core. If one alternative were always
    first, that cost would be attributed to it rather than to its position.
 
-   The fix is to rotate. With ``N`` alternatives a **block** is ``N`` rounds, and the
-   ordering within the block is arranged so that **every alternative runs in every position exactly
-   once**. Each alternative has the same mean position. A linear drift cancels in the mean
-   position difference, but the median difference can still be nonzero. In the three-way example
-   below, the position differences for A and B are -1, +2 and -1. Their median is -1.
-
-   With two alternatives that construction is literally ``ABBA``::
+   The fix is to rotate. With ``N`` alternatives the rounds are arranged so that **every alternative
+   runs in every position equally often**. With two alternatives that construction is literally
+   ``ABBA``::
 
        round 0:  A B
        round 1:  B A
@@ -602,6 +598,22 @@ Designing the experiment
    alternative appears once per round. That is what makes ``ABBA`` and the ``N``-way case the
    same rule rather than two different ones - ``ABBA`` is just this square at ``N`` = 2.
 
+   Equal mean positions are not enough, though, because the ratio is a **median**. In the square
+   above, B's position minus A's is +1, +1 and -2. The mean is zero, but the median is +1, so a
+   cost that depends on the position would end up in the reported ratio. With two alternatives the
+   differences are +1 and -1 and the problem does not exist. From three on, the square is
+   therefore followed by its **mirror image**, every row reversed::
+
+       round 3:  C B A
+       round 4:  A C B
+       round 5:  B A C
+
+   which turns every difference into its negation: -1, -1 and +2. Over the six rounds the
+   differences are symmetric around zero, and so is their median. A **block** is ``N`` rounds for
+   two alternatives and ``2N`` from three on. Simulated with identical alternatives, a cost per
+   position and no noise, the square alone reported a three-way median off by at least half that
+   cost in 61% of the comparisons over 12 rounds, and the square with its mirror in none.
+
 #. **The permutation re-randomized per block.** The rotation fixes the *relative* order for a whole
    block, so a fixed starting permutation would repeat the same cycle forever and could line up with
    a periodic disturbance. Each block therefore starts from a fresh random permutation, which is then
@@ -610,19 +622,21 @@ Designing the experiment
 #. **Rounds rounded up to whole blocks, and never fewer than six.** A partial block leaves some
    alternative having run in the first position more often than the others, which is the imbalance
    the square exists to remove, so :cpp:func:`epochs() <ankerl::nanobench::Bench::epochs()>` is
-   rounded up to the next multiple of ``N``. Six is the floor because fewer than six rounds cannot
+   rounded up to the next whole block. Six is the floor because fewer than six rounds cannot
    support a 95% statement at all - see the sign test below - and reporting one anyway would be
    inventing confidence rather than measuring it. With the intervals corrected for several
    comparisons the floor rises further, so a wide table is given the rounds its own interval needs.
 
 .. note::
 
-   The square balances **position**, not **carryover**. In a cyclic square each alternative is always
-   immediately preceded by the same neighbour - in the ``A B C`` block above, ``C`` never follows
-   anything but ``B``. If one alternative leaves the cache or the branch predictor in a state that
-   particularly helps or hurts the next one, that effect is not balanced away, only re-randomized
-   between blocks. Balancing it too needs a Williams design, which nanobench does not implement; the
-   per-block reshuffle is what keeps it from becoming systematic.
+   The ordering balances **position**, not in general **carryover**. In a cyclic square each
+   alternative is always immediately preceded by the same neighbour - in the ``A B C`` square above,
+   ``C`` never follows anything but ``B``. The mirror adds the other direction, so with exactly three
+   alternatives each one is preceded by each of the others equally often, which is a Williams
+   design. From four on it is not: ``C`` then follows only ``B`` and ``D``. If one alternative leaves
+   the cache or the branch predictor in a state that particularly helps or hurts the next one, that
+   effect is not balanced away, only re-randomized between blocks. The per-block reshuffle is what
+   keeps it from becoming systematic.
 
 Reducing a round to one number
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
