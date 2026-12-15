@@ -1553,9 +1553,44 @@ void doNotOptimizeAway(T const& val) {
     asm volatile("" : : "r,m"(val) : "memory");
 }
 
+// A float or double lives in a vector register, and "r" moves it to a general purpose register and back on every
+// call. In a chain of `s = s * a + b; doNotOptimizeAway(s);` that more than doubled the cost: 247 instead of 114
+// cycles for 16 steps with GCC 16 -O2, and 295 with clang 23, on a Ryzen 9 7950X. The dependent multiply and add
+// alone are 96. clang gets "+x" alone, because with "+xm" it goes through memory and needs 127 cycles there.
+// Only where float and double really are in those registers: 32 bit x86 defaults to the x87 stack.
+#    if defined(__SSE2_MATH__)
+#        define ANKERL_NANOBENCH_PRIVATE_FP_IN_REGISTER() 1
+#        if defined(__clang__)
+#            define ANKERL_NANOBENCH_PRIVATE_FP_CONSTRAINT "+x"
+#        else
+#            define ANKERL_NANOBENCH_PRIVATE_FP_CONSTRAINT "+xm"
+#        endif
+#    elif defined(__aarch64__)
+#        define ANKERL_NANOBENCH_PRIVATE_FP_IN_REGISTER() 1
+#        if defined(__clang__)
+#            define ANKERL_NANOBENCH_PRIVATE_FP_CONSTRAINT "+w"
+#        else
+#            define ANKERL_NANOBENCH_PRIVATE_FP_CONSTRAINT "+wm"
+#        endif
+#    else
+#        define ANKERL_NANOBENCH_PRIVATE_FP_IN_REGISTER() 0
+#    endif
+
+template <typename T>
+struct IsFpInRegister : std::integral_constant<bool, ANKERL_NANOBENCH(FP_IN_REGISTER) &&
+                                                         (std::is_same<T, float>::value || std::is_same<T, double>::value)> {};
+
+#    if ANKERL_NANOBENCH(FP_IN_REGISTER)
+template <typename T>
+typename std::enable_if<IsFpInRegister<T>::value>::type doNotOptimizeAway(T& val) {
+    // NOLINTNEXTLINE(hicpp-no-assembler)
+    asm volatile("" : ANKERL_NANOBENCH_PRIVATE_FP_CONSTRAINT(val) : : "memory");
+}
+#    endif
+
 #    if defined(__clang__)
 template <typename T>
-void doNotOptimizeAway(T& val) {
+typename std::enable_if<!IsFpInRegister<T>::value>::type doNotOptimizeAway(T& val) {
     // NOLINTNEXTLINE(hicpp-no-assembler)
     asm volatile("" : "+r,m"(val) : : "memory");
 }
@@ -1564,7 +1599,7 @@ void doNotOptimizeAway(T& val) {
 // Even small aggregates may require memory. Use overloads because an ordinary if can make GCC
 // reserve stack space for the unused "+rm" operand at -O0.
 template <typename T>
-typename std::enable_if<std::is_scalar<T>::value>::type doNotOptimizeAway(T& val) {
+typename std::enable_if<std::is_scalar<T>::value && !IsFpInRegister<T>::value>::type doNotOptimizeAway(T& val) {
     // NOLINTNEXTLINE(hicpp-no-assembler)
     asm volatile("" : "+rm"(val) : : "memory");
 }
