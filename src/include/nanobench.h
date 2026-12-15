@@ -3712,16 +3712,19 @@ struct IterationLogic::Impl {
         char const* what = "Unstable";
         auto suggestedIters = u64(avgIters * 10);
 
-        // in seconds, like the median: per-iteration time times the iterations of an average epoch
-        auto const threshold = d(clockResolution()) * 100.0;
-        auto const epoch = rMedian * avgIters;
+        // Per-iteration time times the iterations of an average epoch. In whole nanoseconds, the clock's own unit,
+        // so that an epoch of exactly 100 ticks cannot round below the threshold.
+        auto const tick = std::chrono::duration<double, std::nano>(clockResolution()).count();
+        auto const threshold = tick * 100.0;
+        auto const epoch = std::round(rMedian * avgIters * 1e9);
         if (epoch < threshold) {
-            // Scaled to what automatic sizing would aim for, and never below the threshold itself, or a lowered
-            // target could suggest fewer iterations than there are. An epoch that read as zero ticks counts as one
-            // tick, so the ratio stays finite.
+            // Scaled to what automatic sizing would aim for, and never below the threshold itself. An epoch that read
+            // as zero ticks counts as one tick, so the ratio stays finite. Rounded up, and always more than the
+            // current count: rounding down suggests a count that still falls short, or the one already used.
             what = "Too short for the clock";
-            auto const aim = (std::max)(std::chrono::duration<double>(mTargetRuntimePerEpoch).count(), threshold);
-            suggestedIters = u64(avgIters * aim / (std::max)(epoch, threshold / 100.0));
+            auto const aim = (std::max)(d(mTargetRuntimePerEpoch.count()), threshold);
+            auto const needed = std::ceil(avgIters * aim / (std::max)(epoch, tick));
+            suggestedIters = u64((std::max)(needed, std::floor(avgIters) + 1.0));
         } else if (rErrorMedian < 0.05) {
             return {};
         }
