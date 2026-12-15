@@ -72,15 +72,25 @@ TEST_CASE("test_do_not_optimize_away_keeps_writes_to_a_captured_variable") {
 
     // GCC 12 to 16 lose writes to a double on x86-64 at -O2 and -O3, even
     // where they keep the int above.
+    // float and double take a vector register operand instead, long double
+    // does not fit one.
     double d = 1.0;
+    float f = 1.0F;
+    long double ld = 1.0L;
     uint64_t u = 1;
     bench.run([&] {
         d *= 2.0;
         ankerl::nanobench::doNotOptimizeAway(d);
+        f *= 2.0F;
+        ankerl::nanobench::doNotOptimizeAway(f);
+        ld *= 2.0L;
+        ankerl::nanobench::doNotOptimizeAway(ld);
         u += u;
         ankerl::nanobench::doNotOptimizeAway(u);
     });
     CHECK(d == doctest::Approx(32768.0));
+    CHECK(f == doctest::Approx(32768.0));
+    CHECK(static_cast<double>(ld) == doctest::Approx(32768.0));
     CHECK(u == UINT64_C(32768));
 
     // An odd-sized object need not fit a register operand.
