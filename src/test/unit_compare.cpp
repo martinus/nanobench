@@ -545,6 +545,139 @@ TEST_CASE("unit_compare_orders_the_epochs_abba") {
 }
 
 // NOLINTNEXTLINE
+TEST_CASE("unit_compare_block_positions_are_symmetric_for_any_count") {
+    // Over a block, every position difference between two alternatives has to
+    // come with its negation, so that the median of a position effect is zero
+    // and not only its mean. Checked on the ordering itself, for every count
+    // of alternatives where the block is small enough to enumerate.
+    for (size_t numOps = 1; numOps <= 8U; ++numOps) {
+        INFO(numOps << " alternatives");
+        auto const blockRounds = nb::compareBlockRounds(numOps);
+        REQUIRE(blockRounds % numOps == 0U);
+        // position[round][entry]: where each permutation entry runs
+        std::vector<std::vector<size_t>> position(
+            blockRounds, std::vector<size_t>(numOps, numOps));
+        for (size_t round = 0; round < blockRounds; ++round) {
+            for (size_t slot = 0; slot < numOps; ++slot) {
+                auto const entry = nb::compareOrderIndex(numOps, round, slot);
+                REQUIRE(entry < numOps);
+                // every entry runs exactly once per round
+                REQUIRE(position[round][entry] == numOps);
+                position[round][entry] = slot;
+            }
+        }
+        for (size_t x = 0; x < numOps; ++x) {
+            for (size_t y = x + 1U; y < numOps; ++y) {
+                INFO("entries " << x << " and " << y);
+                std::vector<long> diffs;
+                std::vector<long> negated;
+                for (size_t round = 0; round < blockRounds; ++round) {
+                    auto const diff = static_cast<long>(position[round][y]) -
+                                      static_cast<long>(position[round][x]);
+                    diffs.push_back(diff);
+                    negated.push_back(-diff);
+                }
+                std::sort(diffs.begin(), diffs.end());
+                std::sort(negated.begin(), negated.end());
+                CHECK(diffs == negated);
+            }
+        }
+    }
+    // two alternatives need no mirror: ABBA is already symmetric
+    CHECK(nb::compareBlockRounds(2) == 2U);
+}
+
+// NOLINTNEXTLINE
+TEST_CASE("unit_compare_three_alternatives_have_symmetric_positions") {
+    // The ratio is the median of the per-round differences, so equal mean
+    // positions are not enough. A cyclic square for three alternatives gives
+    // position differences of +1, +1, -2 between two of them: mean zero, median
+    // +1. A cost that depends on the position, e.g. a cold cache for whoever
+    // goes first, would then land in the reported ratio. Each block must hold
+    // every difference together with its negation.
+    std::string calls;
+    Work a;
+    Work b;
+    Work c;
+    auto bench = quiet(12);
+    auto const result = bench.compare(
+        "a",
+        [&] {
+            calls += 'a';
+            a.step();
+        },
+        "b",
+        [&] {
+            calls += 'b';
+            b.step();
+        },
+        "c",
+        [&] {
+            calls += 'c';
+            c.step();
+        });
+
+    using M = ankerl::nanobench::Result::Measure;
+    // a block is the square and its mirror image, six rounds
+    REQUIRE(result.rounds() == 12U);
+    auto const iters =
+        static_cast<size_t>(result[0].result.get(0, M::iterations));
+    REQUIRE(iters > 0U);
+
+    // calibration runs before any round, so the rounds are the tail
+    auto const roundCalls = 3U * result.rounds() * iters;
+    REQUIRE(calls.size() >= roundCalls);
+    auto const tail = calls.substr(calls.size() - roundCalls);
+    std::string order;
+    for (size_t epoch = 0; epoch < 3U * result.rounds(); ++epoch) {
+        auto const chunk = tail.substr(epoch * iters, iters);
+        REQUIRE(chunk.find_first_not_of(chunk[0]) == std::string::npos);
+        order += chunk[0];
+    }
+    INFO("epoch order: " << order);
+
+    auto const roundsPerBlock = 6U;
+    for (size_t block = 0; block * roundsPerBlock < result.rounds(); ++block) {
+        INFO("block " << block);
+        // The second half of the block is the first half with every round
+        // reversed. Checked directly as well, because two independently
+        // shuffled squares are symmetric half of the time by chance.
+        for (size_t r = 0; r < 3U; ++r) {
+            auto const first =
+                order.substr((block * roundsPerBlock + r) * 3U, 3U);
+            auto const mirror =
+                order.substr((block * roundsPerBlock + r + 3U) * 3U, 3U);
+            CHECK(std::string(first.rbegin(), first.rend()) == mirror);
+        }
+        // position of each alternative in each round of the block
+        std::vector<std::vector<int>> positions(3);
+        for (size_t r = 0; r < roundsPerBlock; ++r) {
+            auto const round =
+                order.substr((block * roundsPerBlock + r) * 3U, 3U);
+            for (int pos = 0; pos < 3; ++pos) {
+                auto const which =
+                    static_cast<size_t>(round[static_cast<size_t>(pos)] - 'a');
+                REQUIRE(which < 3U);
+                positions[which].push_back(pos);
+            }
+        }
+        for (size_t alt = 1; alt < 3U; ++alt) {
+            INFO("alternative " << alt);
+            REQUIRE(positions[alt].size() == roundsPerBlock);
+            std::vector<int> diffs;
+            std::vector<int> negated;
+            for (size_t r = 0; r < roundsPerBlock; ++r) {
+                diffs.push_back(positions[alt][r] - positions[0][r]);
+                negated.push_back(positions[0][r] - positions[alt][r]);
+            }
+            std::sort(diffs.begin(), diffs.end());
+            std::sort(negated.begin(), negated.end());
+            CHECK(diffs == negated);
+        }
+    }
+}
+
+// NOLINTNEXTLINE
 TEST_CASE("unit_compare_more_than_two_alternatives") {
     // More than two alternatives: the first is the baseline and everything else
     // is measured against it, in the same rounds.
@@ -597,8 +730,9 @@ TEST_CASE("unit_compare_more_than_two_alternatives") {
     // one comparison per alternative besides the baseline
     CHECK(result.comparisons() == 3U);
 
-    // rounds come in blocks of one epoch per alternative
-    CHECK(result.rounds() % 4U == 0U);
+    // rounds come in blocks of two epochs per alternative: the square and its
+    // mirror image
+    CHECK(result.rounds() % 8U == 0U);
     for (size_t i = 0; i < result.size(); ++i) {
         INFO("entry " << i);
         CHECK(result[i].result.size() == result.rounds());
