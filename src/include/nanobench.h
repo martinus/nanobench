@@ -980,9 +980,8 @@ public:
         the slowest one still fits in maxEpochTime().
      #. Runs one epoch of each per round, interleaved, so drift is common to the round.
      #. Orders each block of N rounds as a randomly chosen cyclic Latin square, so every alternative
-        occupies every position exactly once per block and their mean positions are equal - which is
-        what cancels a drift that is linear over the block. For two alternatives this is exactly
-        ABBA/BAAB.
+        occupies every position exactly once per block. This balances the mean positions. For two
+        alternatives the order is ABBA or BAAB.
      #. Reduces each round to ``ln(t_baseline) - ln(t_alternative)``, dropping rounds where either
         side measured zero.
      #. Reports the median of those as the ratio, with a sign-test interval around it, widened to
@@ -990,10 +989,9 @@ public:
 
      .. note::
 
-        Use more rounds than the default 11. An epoch is about a millisecond, so ``epochs(52)`` costs
-        a tenth of a second per alternative and buys an interval narrow enough to act on. The count is
-        rounded up to a whole number of blocks, and raised if it is too small to support an interval
-        at all.
+        Use more rounds than the default 11. With two alternatives and millisecond epochs,
+        ``epochs(52)`` costs about a tenth of a second. The count is rounded up to a whole number of
+        blocks and raised if it is too small to support an interval.
 
      .. warning::
 
@@ -4915,8 +4913,7 @@ CompareResult Bench::compareImpl(std::vector<std::string> const& names, std::vec
             if (0 == positionInBlock) {
                 // A fresh random permutation per block, then rotated one step per round: every
                 // alternative occupies every position exactly once over the block, so their mean
-                // positions are equal and a drift that is linear over the block cancels. For two
-                // alternatives this produces exactly ABBA or BAAB.
+                // positions are equal. For two alternatives this produces exactly ABBA or BAAB.
                 orderRng.shuffle(order);
             }
             for (size_t slot = 0; slot < numOps; ++slot) {
