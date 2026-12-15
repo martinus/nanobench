@@ -126,8 +126,8 @@ Column           Platform   Meaning
                             all epochs of iterations times elapsed time. It is the price you paid for the
                             measurement, not a property of the code being benchmarked. Use it to find
                             benchmarks that make your suite slow.
-``benchmark``    all        The name passed to :cpp:func:`run() <ankerl::nanobench::Bench::run()>`, or the
-                            title when :cpp:func:`relative() <ankerl::nanobench::Bench::relative()>` is used.
+``benchmark``    all        The benchmark name. :cpp:func:`title() <ankerl::nanobench::Bench::title()>`
+                            sets this column's heading.
 ================ ========== =================================================================================
 
 When :cpp:func:`relative() <ankerl::nanobench::Bench::relative()>` is enabled, a leading ``relative`` column
@@ -510,11 +510,9 @@ means this experiment did not tell that row apart from the baseline, whatever it
 Reading the output
 ------------------
 
-**Each side's own numbers come first, the verdict after.** A ratio with no scale beside it cannot be
-told from the same ratio on a completely different scale, and a side that was wildly unstable is
-invisible in a ratio. The per-side lines are the median, nanobench's usual ``err%``, and the range -
-the same three things :cpp:func:`run() <ankerl::nanobench::Bench::run()>` reports, so they mean what
-you already expect them to mean.
+**Read the table alongside the summary.** Check the median time and ``err%`` for each alternative
+just as you would for :cpp:func:`run() <ankerl::nanobench::Bench::run()>`. The ratio alone cannot
+tell you how long either operation took or how much its measurements varied.
 
 **The interval, not the ratio, is the result.** ``2.41x`` alone is a number; ``2.41x, 95% CI [2.39 ..
 2.41]`` is a claim you can defend in a code review. If the interval were ``[0.9 .. 1.8]`` the point
@@ -525,14 +523,14 @@ which is usually a reason to raise :cpp:func:`epochs() <ankerl::nanobench::Bench
 than a conclusion. :cpp:func:`isSignificant() <ankerl::nanobench::CompareResult::isSignificant()>` is
 exactly the question of whether the interval excludes 1.
 
-**Watch for tied rounds.** When the verdict says ``(38 tied at the clock's resolution)``, both sides
-measured the same time to the last tick the clock can report. That is not evidence they are equally
-fast, it is the clock running out of resolution, and the fix is a longer epoch via
-:cpp:func:`minEpochTime() <ankerl::nanobench::Bench::minEpochTime()>` - not more rounds.
+**Watch for tied rounds.** The message ``up to 38 of 52 rounds tied at the clock's resolution``
+reports the largest tie count against the baseline. Longer epochs can help the clock distinguish
+the operations. Try increasing :cpp:func:`minEpochTime() <ankerl::nanobench::Bench::minEpochTime()>`
+when using automatic sizing.
 
-**Use more rounds than the default.** An epoch is about a millisecond, so ``epochs(51)`` costs a tenth
-of a second and buys an interval narrow enough to act on. Fewer than six rounds cannot support a 95%
-statement at all, so ``compare()`` always runs at least eight.
+**Use more rounds than the default.** With two alternatives and millisecond epochs, ``epochs(52)``
+costs about a tenth of a second. A finite 95% interval needs at least six usable pairs, so
+``compare()`` runs at least six rounds. More alternatives can raise that minimum.
 
 How it works
 ------------
@@ -555,9 +553,9 @@ Designing the experiment
    asked to be. On a shared machine that is not a remote possibility - it is what a CI runner does
    several times an hour.
 
-#. **The same count for both sides.** An epoch carries a fixed overhead - two clock reads and the
-   performance counter ioctls - and what gets compared is time *per iteration*, so that overhead is
-   divided by the count. Calibrating each side separately gives them slightly different counts and
+#. **The same count for both sides.** Each timed epoch includes about one clock read. Performance
+   counters start and stop outside the timed interval. The fixed timing overhead is divided by the
+   iteration count. Calibrating each side separately gives them slightly different counts and
    amortizes the overhead differently between them. That is a systematic bias in the ratio, which no
    amount of pairing removes: it measured 1.2% on 200µs epochs.
 
@@ -584,8 +582,9 @@ Designing the experiment
 
    The fix is to rotate. With ``N`` alternatives a **block** is ``N`` rounds, and the
    ordering within the block is arranged so that **every alternative runs in every position exactly
-   once**. Each one then has the same mean position, and a drift that is linear over the block
-   cancels exactly.
+   once**. Each alternative has the same mean position. A linear drift cancels in the mean
+   position difference, but the median difference can still be nonzero. In the three-way example
+   below, the position differences for A and B are -1, +2 and -1. Their median is -1.
 
    With two alternatives that construction is literally ``ABBA``::
 
@@ -631,9 +630,9 @@ Reducing a round to one number
 #. **The log ratio,** ``ln(tA) - ln(tB)``. A speedup is multiplicative, and logs turn that into a
    difference, which is what every statistic below assumes. It also makes the scale symmetric: twice
    as fast and half as fast are the same distance from zero, where the raw ratios 2.0 and 0.5 are
-   not. Because ``ln`` is monotonic the median commutes with it, so exponentiating at the end gives
-   back *exactly* the median of the per-round ratios - the transform costs nothing in
-   interpretation.
+   not. The logarithm preserves the ordering of the ratios. With an odd number of usable pairs,
+   exponentiating the median gives the middle ratio. With an even number, it gives the geometric
+   mean of the two middle ratios.
 
 #. **Rounds where either side measured zero are dropped.** The logarithm of zero is not a large
    number, it is negative infinity, and a single one of those makes every statistic downstream
@@ -661,8 +660,8 @@ Estimating and reporting
 
 #. **Tied rounds are counted and reported.** When both sides land on the same tick, that round says
    the clock could not tell them apart, which is different information from the two being equally
-   fast. Any median-based interval collapses to zero width when most rounds tie, so the count is what
-   distinguishes a real ``1.00x .. 1.00x`` from a measurement that never had the resolution.
+   fast. If both order statistics fall among the ties, the interval collapses to ``1.00x .. 1.00x``.
+   The count helps identify measurements limited by the clock's resolution.
 
 What was rejected
 ~~~~~~~~~~~~~~~~~
@@ -685,8 +684,8 @@ can be arbitrarily slower but never faster than its floor:
        request.
    * - percentile bootstrap
      - 95.0%
-     - Wants its own asymptotics, converges slowly for a median in particular, and collapses to zero
-       width once a majority of rounds tie. Needs a seed, so the reported number depends on it.
+     - Converges slowly for a median. Resampling also makes the reported interval depend on the
+       random seed.
    * - Wilcoxon / Hodges-Lehmann
      - 91.5%
      - Narrowest, and wrong here: it wants the differences symmetric about their median, which is
@@ -918,8 +917,8 @@ need a way out of the process that is not the printed table.
 .. code-block:: text
 
    "title";"name";"relative";"relative low";"relative high";"significant";"tied rounds";"rounds";"elapsed";"error %"
-   "benchmark";"v1";1;1;1;0;0;11;1.0293e-08;0.0091
-   "benchmark";"v2";1.4271;1.3702;1.4884;1;0;11;7.2126e-09;0.0083
+   "benchmark";"v1";1;1;1;0;0;12;1.0293e-08;0.0091
+   "benchmark";"v2";1.4271;1.3702;1.4884;1;0;12;7.2126e-09;0.0083
 
 ``relative`` is the baseline's time over this alternative's, so above 1 means faster than the
 baseline; ``relative low`` and ``relative high`` bracket it, and ``significant`` is 1 when that
