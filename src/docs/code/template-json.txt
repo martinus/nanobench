@@ -1,9 +1,9 @@
 {
     "results": [
 {{#result}}        {
-            "title": "{{title}}",
-            "name": "{{name}}",
-            "unit": "{{unit}}",
+            "title": "{{titleJson}}",
+            "name": "{{nameJson}}",
+            "unit": "{{unitJson}}",
             "batch": {{batch}},
             "complexityN": {{complexityN}},
             "epochs": {{epochs}},
