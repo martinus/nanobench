@@ -14,7 +14,7 @@
     "metadata": {
         "loops": {{sum(iterations)}},
         "inner_loops": {{batch}},
-        "name": "{{title}}",
+        "name": "{{titleJson}}",
         "unit": "second"
     },
     "version": "1.0"

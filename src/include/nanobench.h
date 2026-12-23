@@ -2197,17 +2197,131 @@ inline Clock::duration clockResolution() noexcept;
 
 } // namespace detail
 
+namespace detail {
+
+// A title, name or unit can contain any character, but the machine-readable
+// templates put them inside JSON string literals and CSV fields. Escaping at
+// the point of use keeps the human-readable templates byte for byte as they
+// were.
+inline std::string escapeJson(std::string const& str) {
+    std::string result;
+    result.reserve(str.size());
+    for (char c : str) {
+        switch (c) {
+        case '"':
+            result += "\\\"";
+            break;
+        case '\\':
+            result += "\\\\";
+            break;
+        case '\b':
+            result += "\\b";
+            break;
+        case '\f':
+            result += "\\f";
+            break;
+        case '\n':
+            result += "\\n";
+            break;
+        case '\r':
+            result += "\\r";
+            break;
+        case '\t':
+            result += "\\t";
+            break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20U) {
+                // Remaining control characters have no short escape.
+                constexpr char const* hex = "0123456789abcdef";
+                result += "\\u00";
+                result += hex[(static_cast<unsigned char>(c) >> 4U) & 0xFU];
+                result += hex[static_cast<unsigned char>(c) & 0xFU];
+            } else {
+                result += c;
+            }
+            break;
+        }
+    }
+    return result;
+}
+
+// A single-quoted JavaScript string literal, which is how the htmlBoxplot
+// template carries the title and the benchmark names.
+inline std::string escapeJs(std::string const& str) {
+    std::string result;
+    result.reserve(str.size());
+    for (char c : str) {
+        switch (c) {
+        case '\\':
+            result += "\\\\";
+            break;
+        case '\'':
+            result += "\\'";
+            break;
+        case '<':
+            // "</script" ends the script element even inside a JS string literal,
+            // so it must not reach the document.
+            result += "\\u003c";
+            break;
+        case '>':
+            result += "\\u003e";
+            break;
+        case '\b':
+            result += "\\b";
+            break;
+        case '\f':
+            result += "\\f";
+            break;
+        case '\n':
+            result += "\\n";
+            break;
+        case '\r':
+            result += "\\r";
+            break;
+        case '\t':
+            result += "\\t";
+            break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20U) {
+                constexpr char const* hex = "0123456789abcdef";
+                result += "\\u00";
+                result += hex[(static_cast<unsigned char>(c) >> 4U) & 0xFU];
+                result += hex[static_cast<unsigned char>(c) & 0xFU];
+            } else {
+                result += c;
+            }
+            break;
+        }
+    }
+    return result;
+}
+
+// RFC 4180: inside a quoted field a double quote is escaped by doubling it.
+inline std::string escapeCsv(std::string const& str) {
+    std::string result;
+    result.reserve(str.size());
+    for (char c : str) {
+        if (c == '"') {
+            result += '"';
+        }
+        result += c;
+    }
+    return result;
+}
+
+} // namespace detail
+
 namespace templates {
 
 char const* csv() noexcept {
     return R"DELIM("title";"name";"unit";"batch";"elapsed";"error %";"instructions";"branches";"branch misses";"total"
-{{#result}}"{{title}}";"{{name}}";"{{unit}}";{{batch}};{{median(elapsed)}};{{medianAbsolutePercentError(elapsed)}};{{median(instructions)}};{{median(branchinstructions)}};{{median(branchmisses)}};{{sumProduct(iterations, elapsed)}}
+{{#result}}"{{titleCsv}}";"{{nameCsv}}";"{{unitCsv}}";{{batch}};{{median(elapsed)}};{{medianAbsolutePercentError(elapsed)}};{{median(instructions)}};{{median(branchinstructions)}};{{median(branchmisses)}};{{sumProduct(iterations, elapsed)}}
 {{/result}})DELIM";
 }
 
 char const* compareCsv() noexcept {
     return R"DELIM("title";"name";"relative";"relative low";"relative high";"significant";"tied rounds";"rounds";"elapsed";"error %"
-{{#alternative}}"{{title}}";"{{name}}";{{relative}};{{relativeLow}};{{relativeHigh}};{{significant}};{{tiedRounds}};{{rounds}};{{median(elapsed)}};{{medianAbsolutePercentError(elapsed)}}
+{{#alternative}}"{{titleCsv}}";"{{nameCsv}}";{{relative}};{{relativeLow}};{{relativeHigh}};{{significant}};{{tiedRounds}};{{rounds}};{{median(elapsed)}};{{medianAbsolutePercentError(elapsed)}}
 {{/alternative}})DELIM";
 }
 
@@ -2223,12 +2337,12 @@ char const* htmlBoxplot() noexcept {
     <script>
         var data = [
             {{#result}}{
-                name: '{{name}}',
+                name: '{{nameJs}}',
                 y: [{{#measurement}}{{elapsed}}{{^-last}}, {{/last}}{{/measurement}}],
             },
             {{/result}}
         ];
-        var title = '{{title}}';
+        var title = '{{titleJs}}';
 
         data = data.map(a => Object.assign(a, { boxpoints: 'all', pointpos: 0, type: 'box' }));
         var layout = { title: { text: title }, showlegend: false, yaxis: { title: 'time per unit', rangemode: 'tozero', autorange: true } }; Plotly.newPlot('myDiv', data, layout, {responsive: true});
@@ -2255,7 +2369,7 @@ char const* pyperf() noexcept {
     "metadata": {
         "loops": {{sum(iterations)}},
         "inner_loops": {{batch}},
-        "name": "{{title}}",
+        "name": "{{titleJson}}",
         "unit": "second"
     },
     "version": "1.0"
@@ -2266,9 +2380,9 @@ char const* json() noexcept {
     return R"DELIM({
     "results": [
 {{#result}}        {
-            "title": "{{title}}",
-            "name": "{{name}}",
-            "unit": "{{unit}}",
+            "title": "{{titleJson}}",
+            "name": "{{nameJson}}",
+            "unit": "{{unitJson}}",
             "batch": {{batch}},
             "complexityN": {{complexityN}},
             "epochs": {{epochs}},
@@ -2448,6 +2562,61 @@ static bool writeTag(Node const& n, char const (&tagName)[N], T const& value, st
     return true;
 }
 
+// Writes the string-valued tags: the bare name, or one of its escaped forms
+// `...Json`, `...Csv` and `...Js`, which the machine-readable templates use.
+// Matching on the shared prefix keeps the escaped forms off the hot path for
+// every other tag in the template.
+template <size_t N>
+// NOLINTNEXTLINE(hicpp-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-avoid-c-arrays)
+static bool writeStringTag(Node const& n, char const (&base)[N], std::string const& value, std::ostream& out) {
+    auto const len = static_cast<size_t>(std::distance(n.begin, n.end));
+    constexpr size_t baseLen = N - 1;
+    if (len < baseLen || 0 != std::strncmp(n.begin, base, baseLen)) {
+        return false;
+    }
+    auto const* suffix = n.begin + baseLen;
+    auto const suffixLen = len - baseLen;
+    if (suffixLen == 0) {
+        out << value;
+        return true;
+    }
+    if (suffixLen == 4 && 0 == std::strncmp(suffix, "Json", 4)) {
+        out << detail::escapeJson(value);
+        return true;
+    }
+    if (suffixLen == 3 && 0 == std::strncmp(suffix, "Csv", 3)) {
+        out << detail::escapeCsv(value);
+        return true;
+    }
+    if (suffixLen == 2 && 0 == std::strncmp(suffix, "Js", 2)) {
+        out << detail::escapeJs(value);
+        return true;
+    }
+    return false;
+}
+
+// The escaped forms - `titleJson`, `nameCsv`, `nameJs` and so on - are only
+// consulted after every plain tag has failed, and only when the last character
+// of the tag says which family it could belong to, so a template that does not
+// use them costs one comparison per tag.
+static bool writeEscapedStringTag(Node const& n, Config const& config, std::ostream& out) {
+    if (n.begin == n.end) {
+        return false;
+    }
+    switch (*(n.end - 1)) {
+    case 'n':
+        return writeStringTag(n, "title", config.mBenchmarkTitle, out) || writeStringTag(n, "name", config.mBenchmarkName, out) ||
+               writeStringTag(n, "unit", config.mUnit, out);
+    case 'v':
+        return writeStringTag(n, "title", config.mBenchmarkTitle, out) || writeStringTag(n, "name", config.mBenchmarkName, out) ||
+               writeStringTag(n, "unit", config.mUnit, out);
+    case 's':
+        return writeStringTag(n, "title", config.mBenchmarkTitle, out) || writeStringTag(n, "name", config.mBenchmarkName, out);
+    default:
+        return false;
+    }
+}
+
 static bool generateConfigTag(Node const& n, Config const& config, std::ostream& out) {
     using detail::d;
 
@@ -2469,7 +2638,7 @@ static bool generateConfigTag(Node const& n, Config const& config, std::ostream&
            writeTag(n, "maxEpochTime", d(config.mMaxEpochTime), out) || writeTag(n, "minEpochTime", d(config.mMinEpochTime), out) ||
            writeTag(n, "minEpochIterations", config.mMinEpochIterations, out) ||
            writeTag(n, "epochIterations", config.mEpochIterations, out) || writeTag(n, "warmup", config.mWarmup, out) ||
-           writeTag(n, "relative", config.mIsRelative, out);
+           writeTag(n, "relative", config.mIsRelative, out) || writeEscapedStringTag(n, config, out);
 }
 
 // `elapsed` is seconds, which is rarely the unit anyone wants in a report, and the template language
