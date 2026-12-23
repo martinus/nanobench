@@ -2605,11 +2605,11 @@ static bool writeEscapedStringTag(Node const& n, Config const& config, std::ostr
     }
     switch (*(n.end - 1)) {
     case 'n':
-        return writeStringTag(n, "title", config.mBenchmarkTitle, out) ||
-               writeStringTag(n, "name", config.mBenchmarkName, out) || writeStringTag(n, "unit", config.mUnit, out);
+        return writeStringTag(n, "title", config.mBenchmarkTitle, out) || writeStringTag(n, "name", config.mBenchmarkName, out) ||
+               writeStringTag(n, "unit", config.mUnit, out);
     case 'v':
-        return writeStringTag(n, "title", config.mBenchmarkTitle, out) ||
-               writeStringTag(n, "name", config.mBenchmarkName, out) || writeStringTag(n, "unit", config.mUnit, out);
+        return writeStringTag(n, "title", config.mBenchmarkTitle, out) || writeStringTag(n, "name", config.mBenchmarkName, out) ||
+               writeStringTag(n, "unit", config.mUnit, out);
     case 's':
         return writeStringTag(n, "title", config.mBenchmarkTitle, out) || writeStringTag(n, "name", config.mBenchmarkName, out);
     default:

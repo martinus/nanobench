@@ -337,33 +337,44 @@ TEST_CASE("unit_render_escapes_machine_readable_output") {
     config.mUnit = "u\"nit";
 
     Result r{config};
-    r.add(std::chrono::nanoseconds(42), 1, ankerl::nanobench::detail::performanceCounters());
+    r.add(std::chrono::nanoseconds(42), 1,
+          ankerl::nanobench::detail::performanceCounters());
 
     std::ostringstream jsonOut;
-    ankerl::nanobench::render(ankerl::nanobench::templates::json(), {r}, jsonOut);
+    ankerl::nanobench::render(ankerl::nanobench::templates::json(), {r},
+                              jsonOut);
     auto const json = jsonOut.str();
-    CHECK(json.find(R"X("title": "title \"quoted\" \\ backslash",)X") != std::string::npos);
-    CHECK(json.find(R"X("name": "bench \"quoted\" \\ name",)X") != std::string::npos);
+    CHECK(json.find(R"X("title": "title \"quoted\" \\ backslash",)X") !=
+          std::string::npos);
+    CHECK(json.find(R"X("name": "bench \"quoted\" \\ name",)X") !=
+          std::string::npos);
     CHECK(json.find(R"X("unit": "u\"nit",)X") != std::string::npos);
 
     std::ostringstream pyperfOut;
-    ankerl::nanobench::render(ankerl::nanobench::templates::pyperf(), {r}, pyperfOut);
-    CHECK(pyperfOut.str().find(R"X("name": "title \"quoted\" \\ backslash",)X") != std::string::npos);
+    ankerl::nanobench::render(ankerl::nanobench::templates::pyperf(), {r},
+                              pyperfOut);
+    CHECK(
+        pyperfOut.str().find(R"X("name": "title \"quoted\" \\ backslash",)X") !=
+        std::string::npos);
 
     // RFC 4180: a double quote inside a quoted field is doubled.
     std::ostringstream csvOut;
     ankerl::nanobench::render(ankerl::nanobench::templates::csv(), {r}, csvOut);
     auto const csv = csvOut.str();
-    CHECK(csv.find(R"X("title ""quoted"" \ backslash";)X") != std::string::npos);
+    CHECK(csv.find(R"X("title ""quoted"" \ backslash";)X") !=
+          std::string::npos);
     CHECK(csv.find(R"X("bench ""quoted"" \ name";)X") != std::string::npos);
 
     // The htmlBoxplot template carries the same strings in single-quoted
     // JavaScript literals, where a backslash or an apostrophe ends the string.
     std::ostringstream htmlOut;
-    ankerl::nanobench::render(ankerl::nanobench::templates::htmlBoxplot(), {r}, htmlOut);
+    ankerl::nanobench::render(ankerl::nanobench::templates::htmlBoxplot(), {r},
+                              htmlOut);
     auto const html = htmlOut.str();
-    CHECK(html.find(R"X(var title = 'title "quoted" \\ backslash';)X") != std::string::npos);
-    CHECK(html.find(R"X(name: 'bench "quoted" \\ name',)X") != std::string::npos);
+    CHECK(html.find(R"X(var title = 'title "quoted" \\ backslash';)X") !=
+          std::string::npos);
+    CHECK(html.find(R"X(name: 'bench "quoted" \\ name',)X") !=
+          std::string::npos);
 }
 
 TEST_CASE("unit_render_escapes_script_tags_in_html") {
@@ -372,26 +383,34 @@ TEST_CASE("unit_render_escapes_script_tags_in_html") {
     config.mUnit = "ns";
 
     Result r{config};
-    r.add(std::chrono::nanoseconds(42), 1, ankerl::nanobench::detail::performanceCounters());
+    r.add(std::chrono::nanoseconds(42), 1,
+          ankerl::nanobench::detail::performanceCounters());
 
     std::ostringstream htmlOut;
-    ankerl::nanobench::render(ankerl::nanobench::templates::htmlBoxplot(), {r}, htmlOut);
+    ankerl::nanobench::render(ankerl::nanobench::templates::htmlBoxplot(), {r},
+                              htmlOut);
     auto const html = htmlOut.str();
     // An escaped title must not be able to end the script element it sits in.
-    CHECK(html.find(R"X(\u003c/script\u003e\u003cscript\u003ealert(1)\u003c/script\u003e)X") != std::string::npos);
-    // The document must not gain any </script> from the title: the count matches
-    // a render whose title contains no markup at all.
+    CHECK(
+        html.find(
+            R"X(\u003c/script\u003e\u003cscript\u003ealert(1)\u003c/script\u003e)X") !=
+        std::string::npos);
+    // The document must not gain any </script> from the title: the count
+    // matches a render whose title contains no markup at all.
     ankerl::nanobench::Config plain = configFor("bench");
     plain.mUnit = "ns";
     Result plainResult{plain};
-    plainResult.add(std::chrono::nanoseconds(42), 1, ankerl::nanobench::detail::performanceCounters());
+    plainResult.add(std::chrono::nanoseconds(42), 1,
+                    ankerl::nanobench::detail::performanceCounters());
     std::ostringstream plainOut;
-    ankerl::nanobench::render(ankerl::nanobench::templates::htmlBoxplot(), {plainResult}, plainOut);
+    ankerl::nanobench::render(ankerl::nanobench::templates::htmlBoxplot(),
+                              {plainResult}, plainOut);
     auto const plainHtml = plainOut.str();
 
     auto countScriptEnds = [](std::string const& document) {
         std::size_t count = 0;
-        for (std::size_t pos = document.find("</script>"); pos != std::string::npos;
+        for (std::size_t pos = document.find("</script>");
+             pos != std::string::npos;
              pos = document.find("</script>", pos + 1)) {
             ++count;
         }
